@@ -5,8 +5,15 @@
   "posizioni_aperte": [],
   "storico_chiusi": [],
   "log": [
+    "[05/12 23:53] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
+    "[05/12 23:53] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[05/12 23:53] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
     "[05/12 23:35] Scansione 80 coppie (32 Crypto + 32 Forex + 16 Comm): 3 cointegrate, nessun Z > 1.75",
     "[05/12 22:45] Scansione 8 coppie (15m) completata: nessun Z-Score > 1.75"
   ],
-  "ultimo_aggiornamento": "2026-12-05 23:35 UTC"
+  "ultimo_aggiornamento": "2026-12-05 23:53 UTC",
+  "volume_scambiato_usd": 0.0,
+  "btc_lotti_aperti": [],
+  "btc_ops_completate": 0,
+  "btc_pnl_totale": 0.0
 }
