@@ -5,7 +5,8 @@
   "posizioni_aperte": [],
   "storico_chiusi": [],
   "log": [
+    "[05/12 23:35] Scansione 80 coppie (32 Crypto + 32 Forex + 16 Comm): 3 cointegrate, nessun Z > 1.75",
     "[05/12 22:45] Scansione 8 coppie (15m) completata: nessun Z-Score > 1.75"
   ],
-  "ultimo_aggiornamento": "2026-12-05 22:45 UTC"
+  "ultimo_aggiornamento": "2026-12-05 23:35 UTC"
 }
