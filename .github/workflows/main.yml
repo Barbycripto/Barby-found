@@ -1,7 +1,8 @@
-name: Quant Crypto Paper Bot
+name: Quant Multi-Market Paper Bot
+
 on:
   schedule:
-    - cron:     '*/15 * * * *'
+    - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,7 +22,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          pip install ccxt pandas numpy statsmodels
+          pip install ccxt yfinance pandas numpy statsmodels
 
       - name: Run Auto Trader
         run: |
