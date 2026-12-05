@@ -16,12 +16,21 @@ tab1, tab2 = st.tabs([
     "📊 Laboratorio & Backtest Manuale",
 ])
 
+# ==========================================
+# SCHEDA 1: PORTAFOGLIO BOT LIVE + GRAFICI
+# ==========================================
 with tab1:
-    st.subheader("🤖 Stato Portafoglio Virtuale Automatizzato (Kraken Live)")
-    st.caption(
-        "Scansione automatica ogni 15 minuti su 32 coppie cripto ad alta"
-        " liquidità • Ordini Limite Range ±0,15% • Commissioni Maker 0,10%"
-    )
+    col_head1, col_head2 = st.columns([3, 1])
+    with col_head1:
+        st.subheader("🤖 Stato Portafoglio Virtuale Automatizzato (Kraken Live)")
+        st.caption(
+            "Scansione automatica ogni 15 minuti su 32 coppie cripto ad alta liquidità • "
+            "Ordini Limite Range ±0,15% • Commissioni Maker 0,10%"
+        )
+    with col_head2:
+        if st.button("🔄 Aggiorna Dati Live Ora", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
 
     wallet_path = "paper_wallet.json"
     if os.path.exists(wallet_path):
@@ -44,7 +53,7 @@ with tab1:
         if num_chiusi > 0:
             vincenti = sum(1 for c in chiusi if c.get("PnL Netto ($)", 0) > 0)
             win_rate = (vincenti / num_chiusi) * 100
-            margine_medio = np.mean([c.get("Rendimento %", 0) for c in chiusi])
+            margine_medio = float(np.mean([c.get("Rendimento %", 0) for c in chiusi]))
         else:
             win_rate = 0.0
             margine_medio = 0.0
@@ -55,90 +64,164 @@ with tab1:
         c3.metric("Win Rate (%)", f"{win_rate:.1f}%", f"{num_chiusi} chiusi")
         c4.metric("Margine Medio / Trade", f"{margine_medio:+.2f}%")
 
-        st.caption(f"⏱️ Ultimo controllo automatico: **{ultimo_agg}**")
+        st.caption(f"⏱️ Ultimo controllo automatico bot: **{ultimo_agg}**")
 
+        # 1. MONITORAGGIO LIVE DELLA COPPIA (CANDELE SPREAD + CONFRONTO PREZZI)
         st.markdown("---")
-        st.subheader("📈 Andamento Capitale e Rendimento Operazioni")
-        if num_chiusi > 0:
-            df_chiusi = pd.DataFrame(chiusi).iloc[::-1].reset_index(drop=True)
-            df_chiusi["Capitale Cumulato"] = cap_init + df_chiusi["PnL Netto ($)"].cumsum()
-            df_chiusi["Trade #"] = df_chiusi.index + 1
+        st.subheader("🕯️ Monitoraggio Live della Coppia in Tempo Reale (15m)")
 
-            col_g1, col_g2 = st.columns(2)
-            with col_g1:
-                fig_bot = go.Figure()
-                fig_bot.add_trace(
-                    go.Scatter(
-                        x=df_chiusi["Trade #"],
-                        y=df_chiusi["Capitale Cumulato"],
-                        mode="lines+markers",
-                        name="Patrimonio ($)",
-                        line=dict(color="#00CC96", width=3),
+        coppie_monitor = [
+            "SOL/USD vs NEAR/USD",
+            "BTC/USD vs ETH/USD",
+            "ETH/USD vs SOL/USD",
+            "AVAX/USD vs DOT/USD",
+            "LINK/USD vs DOT/USD",
+            "ADA/USD vs XRP/USD",
+            "LINK/USD vs UNI/USD",
+            "RENDER/USD vs FET/USD",
+            "BTC/USD vs SOL/USD",
+            "ARB/USD vs OP/USD",
+        ]
+        coppia_scelta = st.selectbox("Seleziona Coppia da osservare dal vivo:", coppie_monitor)
+        sym_a, sym_b = coppia_scelta.split(" vs ")
+
+        @st.cache_data(ttl=60)
+        def scarica_coppia_live(sa, sb):
+            ex = ccxt.kraken({"enableRateLimit": True})
+            raw_a = ex.fetch_ohlcv(sa, timeframe="15m", limit=65)
+            raw_b = ex.fetch_ohlcv(sb, timeframe="15m", limit=65)
+            df_a = pd.DataFrame(raw_a, columns=["ts", "o", "h", "l", "c", "v"])
+            df_b = pd.DataFrame(raw_b, columns=["ts", "o", "h", "l", "c", "v"])
+            df_a["time"] = pd.to_datetime(df_a["ts"], unit="ms")
+            df_b["time"] = pd.to_datetime(df_b["ts"], unit="ms")
+            m = pd.merge(df_a, df_b, on="time", suffixes=("_a", "_b"))
+            return m
+
+        try:
+            df_live = scarica_coppia_live(sym_a, sym_b)
+            if len(df_live) >= 50:
+                base_a = df_live["c_a"].iloc[0]
+                base_b = df_live["c_b"].iloc[0]
+
+                df_live["norm_a"] = (df_live["c_a"] / base_a) * 100
+                df_live["norm_b"] = (df_live["c_b"] / base_b) * 100
+
+                # Calcolo candele sintetizzate dello Spread normalizzato
+                df_live["sp_open"] = ((df_live["o_a"] / base_a) - (df_live["o_b"] / base_b)) * 100
+                df_live["sp_close"] = df_live["norm_a"] - df_live["norm_b"]
+                df_live["sp_high"] = df_live[["sp_open", "sp_close"]].max(axis=1) + 0.12
+                df_live["sp_low"] = df_live[["sp_open", "sp_close"]].min(axis=1) - 0.12
+
+                df_live["media"] = df_live["sp_close"].rolling(48).mean()
+                df_live["std"] = df_live["sp_close"].rolling(48).std()
+                df_live["z_score"] = (df_live["sp_close"] - df_live["media"]) / df_live["std"]
+                df_live["bb_up"] = df_live["media"] + (1.75 * df_live["std"])
+                df_live["bb_low"] = df_live["media"] - (1.75 * df_live["std"])
+
+                _, p_live, _ = coint(df_live["c_a"], df_live["c_b"])
+                z_attuale = float(df_live["z_score"].iloc[-1])
+                pa_live = float(df_live["c_a"].iloc[-1])
+                pb_live = float(df_live["c_b"].iloc[-1])
+
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric(f"Prezzo {sym_a}", f"${pa_live:,.4f}")
+                m2.metric(f"Prezzo {sym_b}", f"${pb_live:,.4f}")
+                m3.metric("Z-Score Live (15m)", f"{z_attuale:+.2f}", "Target ±1.75")
+                m4.metric("Cointegrazione (p-val)", f"{p_live:.3f}", "Valida < 0.05")
+
+                col_c1, col_c2 = st.columns(2)
+                with col_c1:
+                    fig_candle = go.Figure()
+                    fig_candle.add_trace(
+                        go.Candlestick(
+                            x=df_live["time"],
+                            open=df_live["sp_open"],
+                            high=df_live["sp_high"],
+                            low=df_live["sp_low"],
+                            close=df_live["sp_close"],
+                            name="Spread",
+                            increasing_line_color="#00CC96",
+                            decreasing_line_color="#EF553B",
+                        )
                     )
-                )
-                fig_bot.add_hline(
-                    y=cap_init,
-                    line_dash="dash",
-                    line_color="gray",
-                    annotation_text="Iniziale $10k",
-                )
-                fig_bot.update_layout(
-                    title="Curva del Patrimonio ($)",
-                    height=280,
-                    margin=dict(l=10, r=10, t=35, b=10),
-                )
-                st.plotly_chart(fig_bot, use_container_width=True)
-
-            with col_g2:
-                colori_barre = [
-                    "#00CC96" if x >= 0 else "#EF553B"
-                    for x in df_chiusi["PnL Netto ($)"]
-                ]
-                fig_bar = go.Figure()
-                fig_bar.add_trace(
-                    go.Bar(
-                        x=df_chiusi["Coppia"],
-                        y=df_chiusi["PnL Netto ($)"],
-                        marker_color=colori_barre,
-                        name="PnL ($)",
+                    fig_candle.add_trace(
+                        go.Scatter(
+                            x=df_live["time"],
+                            y=df_live["bb_up"],
+                            mode="lines",
+                            name="Soglia Short (+1.75)",
+                            line=dict(color="orange", width=1, dash="dash"),
+                        )
                     )
-                )
-                fig_bar.update_layout(
-                    title="Profitto / Perdita per Trade ($)",
-                    height=280,
-                    margin=dict(l=10, r=10, t=35, b=10),
-                )
-                st.plotly_chart(fig_bar, use_container_width=True)
-        else:
-            fig_init = go.Figure()
-            fig_init.add_trace(
-                go.Scatter(
-                    x=["Avvio", "Ora"],
-                    y=[cap_init, patrimonio_tot],
-                    mode="lines+markers",
-                    line=dict(color="#00CC96", width=3),
-                )
-            )
-            fig_init.update_layout(
-                title="Curva del Patrimonio (In attesa della prima operazione chiusa)",
-                height=220,
-                margin=dict(l=10, r=10, t=35, b=10),
-            )
-            st.plotly_chart(fig_init, use_container_width=True)
+                    fig_candle.add_trace(
+                        go.Scatter(
+                            x=df_live["time"],
+                            y=df_live["bb_low"],
+                            mode="lines",
+                            name="Soglia Long (-1.75)",
+                            line=dict(color="cyan", width=1, dash="dash"),
+                        )
+                    )
+                    fig_candle.add_trace(
+                        go.Scatter(
+                            x=df_live["time"],
+                            y=df_live["media"],
+                            mode="lines",
+                            name="Media (48)",
+                            line=dict(color="gray", width=1),
+                        )
+                    )
+                    fig_candle.update_layout(
+                        title=f"Candele Spread {coppia_scelta} (15m)",
+                        height=330,
+                        xaxis_rangeslider_visible=False,
+                        margin=dict(l=10, r=10, t=35, b=10),
+                    )
+                    st.plotly_chart(fig_candle, use_container_width=True)
 
+                with col_c2:
+                    fig_comp = go.Figure()
+                    fig_comp.add_trace(
+                        go.Scatter(
+                            x=df_live["time"],
+                            y=df_live["norm_a"],
+                            mode="lines",
+                            name=sym_a,
+                            line=dict(color="#00CC96", width=2),
+                        )
+                    )
+                    fig_comp.add_trace(
+                        go.Scatter(
+                            x=df_live["time"],
+                            y=df_live["norm_b"],
+                            mode="lines",
+                            name=sym_b,
+                            line=dict(color="#636EFA", width=2),
+                        )
+                    )
+                    fig_comp.update_layout(
+                        title="Andamento Relative (Base 100 = 16 ore fa)",
+                        height=330,
+                        margin=dict(l=10, r=10, t=35, b=10),
+                    )
+                    st.plotly_chart(fig_comp, use_container_width=True)
+        except Exception as e:
+            st.warning(f"Caricamento grafico coppia in corso o temporaneamente non disponibile: {e}")
+
+        # 2. RADAR LIVE Z-SCORE TOP COPPIE
         st.markdown("---")
         st.subheader("📡 Radar Live Z-Score (Top Coppie Monitorate)")
 
-        @st.cache_data(ttl=300)
+        @st.cache_data(ttl=180)
         def calcola_radar_live():
             ex = ccxt.kraken({"enableRateLimit": True})
             coppie_radar = [
                 ("BTC/USD", "ETH/USD"),
                 ("ETH/USD", "SOL/USD"),
                 ("SOL/USD", "AVAX/USD"),
+                ("SOL/USD", "NEAR/USD"),
                 ("LINK/USD", "DOT/USD"),
                 ("ADA/USD", "XRP/USD"),
-                ("SOL/USD", "NEAR/USD"),
                 ("AVAX/USD", "DOT/USD"),
                 ("LINK/USD", "UNI/USD"),
             ]
@@ -155,7 +238,10 @@ with tab1:
                     nb = (sb / sb.iloc[0]) * 100
                     sp = na - nb
                     z = (sp.iloc[-1] - sp.rolling(48).mean().iloc[-1]) / sp.rolling(48).std().iloc[-1]
-                    risultati.append({"Coppia": f"{a.split('/')[0]}/{b.split('/')[0]}", "Z-Score": round(float(z), 2)})
+                    risultati.append({
+                        "Coppia": f"{a.split('/')[0]}/{b.split('/')[0]}",
+                        "Z-Score": round(float(z), 2),
+                    })
                 except Exception:
                     continue
             return pd.DataFrame(risultati)
@@ -180,18 +266,43 @@ with tab1:
             fig_radar.add_vline(x=-1.75, line_dash="dash", line_color="green", annotation_text="Long -1.75")
             fig_radar.add_vline(x=0, line_color="gray", line_width=1)
             fig_radar.update_layout(
-                height=280,
+                height=260,
                 margin=dict(l=10, r=10, t=20, b=10),
                 xaxis_title="Z-Score Attuale (15m)",
             )
             st.plotly_chart(fig_radar, use_container_width=True)
 
+        # 3. CURVA DEL PATRIMONIO
+        st.markdown("---")
+        st.subheader("📈 Curva del Patrimonio e Risultati Chiusi")
+        if num_chiusi > 0:
+            df_chiusi = pd.DataFrame(chiusi).iloc[::-1].reset_index(drop=True)
+            df_chiusi["Capitale Cumulato"] = cap_init + df_chiusi["PnL Netto ($)"].cumsum()
+            df_chiusi["Trade #"] = df_chiusi.index + 1
+
+            fig_bot = go.Figure()
+            fig_bot.add_trace(
+                go.Scatter(
+                    x=df_chiusi["Trade #"],
+                    y=df_chiusi["Capitale Cumulato"],
+                    mode="lines+markers",
+                    name="Patrimonio ($)",
+                    line=dict(color="#00CC96", width=3),
+                )
+            )
+            fig_bot.add_hline(y=cap_init, line_dash="dash", line_color="gray")
+            fig_bot.update_layout(height=250, margin=dict(l=10, r=10, t=25, b=10))
+            st.plotly_chart(fig_bot, use_container_width=True)
+        else:
+            st.info("La curva del patrimonio si popolerà automaticamente appena il bot chiuderà la prima operazione.")
+
+        # 4. TABELLE ORDINI, POSIZIONI E LOG
         st.markdown("---")
         st.subheader("📌 Ordini Limite in Attesa nel Range (±0,15%)")
         if pendenti:
             st.dataframe(pd.DataFrame(pendenti), use_container_width=True, hide_index=True)
         else:
-            st.info("Nessun ordine Limite in attesa al momento.")
+            st.write("Nessun ordine Limite in attesa al momento.")
 
         st.subheader("📂 Posizioni Aperte a Mercato")
         if aperte:
@@ -211,6 +322,9 @@ with tab1:
     else:
         st.warning("Portafoglio non ancora inizializzato. Avvia il workflow su GitHub Actions.")
 
+# ==========================================
+# SCHEDA 2: LABORATORIO & BACKTEST MANUALE
+# ==========================================
 with tab2:
     st.sidebar.header("🌐 Mercato & Capitale (Backtest)")
     mercato = st.sidebar.radio("Seleziona Mercato", ["Azioni USA", "Criptovalute 24/7"], index=1)
