@@ -1,0 +1,11 @@
+{
+  "capitale_iniziale": 10000.0,
+  "liquidita": 10000.0,
+  "ordini_pendenti": [],
+  "posizioni_aperte": [],
+  "storico_chiusi": [],
+  "log": [
+    "[05/12 22:45] Scansione 8 coppie (15m) completata: nessun Z-Score > 1.75"
+  ],
+  "ultimo_aggiornamento": "2026-12-05 22:45 UTC"
+}
