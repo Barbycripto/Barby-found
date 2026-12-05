@@ -1,41 +1,48 @@
+from datetime import datetime, timezone
 import json
 import os
-from datetime import datetime, timezone
 import ccxt
 import numpy as np
 import pandas as pd
 from statsmodels.tsa.stattools import coint
 
 WALLET_FILE = "paper_wallet.json"
-CAPITALE_INIZIALE = 10000.0
-RANGE_PCT = 0.0025  # 0.25% range di acquisto/vendita per ordini Limite
-COMMISSIONE = 0.0025  # 0.25% commissione realistica Kraken
-VOLUME_MIN_24H = 20_000_000  # 20 milioni $ volume minimo 24h
-SOGLIA_Z_IN = 2.0
-SOGLIA_Z_OUT = 0.2
-STOP_LOSS_Z = 3.5
-FINESTRA = 48
 
-COPPIE_ALTO_VOLUME = [
+# Configurazione Target ~0,20% giornaliero medio (Area Test)
+COPPIE = [
     ("BTC/USD", "ETH/USD"),
     ("ETH/USD", "SOL/USD"),
     ("SOL/USD", "AVAX/USD"),
-    ("LINK/USD", "UNI/USD"),
+    ("LINK/USD", "DOT/USD"),
+    ("ADA/USD", "XRP/USD"),
+    ("BTC/USD", "SOL/USD"),
+    ("ETH/USD", "LINK/USD"),
+    ("AVAX/USD", "NEAR/USD"),
 ]
+
+TIMEFRAME = "15m"  # Candele a 15 minuti per maggiore frequenza
+FINESTRA = 48  # 48 candele da 15m = ultime 12 ore
+SOGLIA_INGRESSO = 1.75  # Ingresso più reattivo
+SOGLIA_USCITA = 0.15  # Presa di profitto vicino alla media
+STOP_LOSS_Z = 3.2  # Stop-loss statistico rapido
+RANGE_LIMITE = 0.0015  # Range ±0,15% per esecuzione Maker
+COMMISSIONE = 0.0010  # 0,10% commissione Maker simulata
+ALLOCAZIONE_TRADE = 0.40  # 40% del capitale totale per ciclo (20% per gamba)
+VOLUME_MINIMO_USD = 15_000_000  # Filtro liquidità minimo 15M$ nelle 24h
 
 
 def carica_wallet():
   if os.path.exists(WALLET_FILE):
-    with open(WALLET_FILE, "r", encoding="utf-8") as f:
+    with open(WALLET_FILE, "r") as f:
       return json.load(f)
   return {
-      "saldo_usdt": CAPITALE_INIZIALE,
-      "capitale_iniziale": CAPITALE_INIZIALE,
-      "ultimo_aggiornamento": None,
-      "ordini_limite_attivi": [],
+      "capitale_iniziale": 10000.0,
+      "liquidita": 10000.0,
+      "ordini_pendenti": [],
       "posizioni_aperte": [],
-      "storico_operazioni": [],
-      "log_esecuzioni": [],
+      "storico_chiusi": [],
+      "log": [],
+      "ultimo_aggiornamento": "",
   }
 
 
@@ -43,181 +50,255 @@ def salva_wallet(wallet):
   wallet["ultimo_aggiornamento"] = datetime.now(timezone.utc).strftime(
       "%Y-%m-%d %H:%M UTC"
   )
-  with open(WALLET_FILE, "w", encoding="utf-8") as f:
-    json.dump(wallet, f, indent=2, ensure_ascii=False)
+  with open(WALLET_FILE, "w") as f:
+    json.dump(wallet, f, indent=2)
+
+
+def aggiungi_log(wallet, msg):
+  ts = datetime.now(timezone.utc).strftime("%d/%m %H:%M")
+  wallet["log"].insert(0, f"[{ts}] {msg}")
+  wallet["log"] = wallet["log"][:40]
 
 
 def esegui_ciclo():
   wallet = carica_wallet()
   exchange = ccxt.kraken({"enableRateLimit": True})
-  tickers = exchange.fetch_tickers(
-      ["BTC/USD", "ETH/USD", "SOL/USD", "AVAX/USD", "LINK/USD", "UNI/USD"]
-  )
 
-  # 1. Verifica esecuzione ordini Limite piazzati nell'ora precedente
-  nuovi_ordini_attivi = []
-  for ordine in wallet["ordini_limite_attivi"]:
-    sym_a = ordine["pair_a"]
-    sym_b = ordine["pair_b"]
-    ohlcv_a = exchange.fetch_ohlcv(sym_a, timeframe="1h", limit=2)[-2]
-    ohlcv_b = exchange.fetch_ohlcv(sym_b, timeframe="1h", limit=2)[-2]
-    high_a, low_a = ohlcv_a[2], ohlcv_a[3]
-    high_b, low_b = ohlcv_b[2], ohlcv_b[3]
+  try:
+    tickers = exchange.fetch_tickers()
+  except Exception as e:
+    aggiungi_log(wallet, f"Errore connessione Kraken: {e}")
+    salva_wallet(wallet)
+    return
 
-    eseguito = False
-    if ordine["direzione"] == "LONG_SPREAD":
-      # Compra A al limite basso (low_a <= limit_a), Vendi B al limite alto (high_b >= limit_b)
-      if low_a <= ordine["limit_a"] and high_b >= ordine["limit_b"]:
-        eseguito = True
-    elif ordine["direzione"] == "SHORT_SPREAD":
-      # Vendi A al limite alto (high_a >= limit_a), Compra B al limite basso (low_b <= limit_b)
-      if high_a >= ordine["limit_a"] and low_b <= ordine["limit_b"]:
-        eseguito = True
-
-    if eseguito:
-      costo_comm = ordine["capitale_allocato"] * COMMISSIONE
-      wallet["saldo_usdt"] -= ordine["capitale_allocato"] + costo_comm
-      wallet["posizioni_aperte"].append({
-          "coppia": f"{sym_a} vs {sym_b}",
-          "pair_a": sym_a,
-          "pair_b": sym_b,
-          "direzione": ordine["direzione"],
-          "entry_a": ordine["limit_a"],
-          "entry_b": ordine["limit_b"],
-          "qty_a": ordine["qty_a"],
-          "qty_b": ordine["qty_b"],
-          "capitale_allocato": ordine["capitale_allocato"],
-          "data_apertura": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-      })
-      wallet["log_esecuzioni"].insert(
-          0,
-          f"✅ ESEGUITO Ordine Limite {ordine['direzione']} su {sym_a}/{sym_b}",
+  # 1. Controlla esecuzione Ordini Limite pendenti nell'ultima ora (candele 15m)
+  nuovi_pendenti = []
+  for ordine in wallet["ordini_pendenti"]:
+    try:
+      ohlcv = exchange.fetch_ohlcv(
+          ordine["simbolo_a"], timeframe="15m", limit=4
       )
-    else:
-      wallet["log_esecuzioni"].insert(
-          0,
-          f"⏳ SCADUTO Ordine Limite su {sym_a}/{sym_b} (prezzo fuori range)",
+      ohlcv_b = exchange.fetch_ohlcv(
+          ordine["simbolo_b"], timeframe="15m", limit=4
+      )
+      min_a = min(c[3] for c in ohlcv)
+      max_a = max(c[2] for c in ohlcv)
+      min_b = min(c[3] for c in ohlcv_b)
+      max_b = max(c[2] for c in ohlcv_b)
+
+      eseguito_a = (
+          (min_a <= ordine["prezzo_limite_a"])
+          if ordine["lato_a"] == "BUY"
+          else (max_a >= ordine["prezzo_limite_a"])
+      )
+      eseguito_b = (
+          (min_b <= ordine["prezzo_limite_b"])
+          if ordine["lato_b"] == "BUY"
+          else (max_b >= ordine["prezzo_limite_b"])
       )
 
-  wallet["ordini_limite_attivi"] = nuovi_ordini_attivi
+      if eseguito_a and eseguito_b:
+        costo_tot = ordine["valore_usd"] * 2
+        comm = costo_tot * COMMISSIONE
+        if wallet["liquidita"] >= (costo_tot + comm):
+          wallet["liquidita"] -= costo_tot + comm
+          ordine["commissioni_pagate"] = comm
+          ordine["data_apertura"] = datetime.now(timezone.utc).strftime(
+              "%Y-%m-%d %H:%M"
+          )
+          wallet["posizioni_aperte"].append(ordine)
+          aggiungi_log(
+              wallet,
+              f"✅ ESEGUITO LIMITE {ordine['coppia']} ({ordine['direzione']})",
+          )
+      else:
+        aggiungi_log(
+            wallet,
+            f"⌛ Ordine Limite scaduto fuori range per {ordine['coppia']}",
+        )
+    except Exception:
+      pass
 
-  # 2. Analisi mercato e gestione posizioni / nuovi segnali
-  for sym_a, sym_b in COPPIE_ALTO_VOLUME:
-    vol_a = tickers[sym_a].get("quoteVolume") or 0
-    vol_b = tickers[sym_b].get("quoteVolume") or 0
-    if vol_a < VOLUME_MIN_24H or vol_b < VOLUME_MIN_24H:
-      continue
+  wallet["ordini_pendenti"] = nuovi_pendenti
 
-    df_a = pd.DataFrame(
-        exchange.fetch_ohlcv(sym_a, timeframe="1h", limit=FINESTRA + 20),
-        columns=["ts", "o", "h", "l", "c", "v"],
-    )
-    df_b = pd.DataFrame(
-        exchange.fetch_ohlcv(sym_b, timeframe="1h", limit=FINESTRA + 20),
-        columns=["ts", "o", "h", "l", "c", "v"],
-    )
+  # 2. Controlla chiusura Posizioni Aperte (Profitto o Stop-Loss)
+  ancora_aperte = []
+  for pos in wallet["posizioni_aperte"]:
+    try:
+      df_a = pd.DataFrame(
+          exchange.fetch_ohlcv(
+              pos["simbolo_a"], timeframe=TIMEFRAME, limit=FINESTRA + 10
+          ),
+          columns=["ts", "o", "h", "l", "c", "v"],
+      )
+      df_b = pd.DataFrame(
+          exchange.fetch_ohlcv(
+              pos["simbolo_b"], timeframe=TIMEFRAME, limit=FINESTRA + 10
+          ),
+          columns=["ts", "o", "h", "l", "c", "v"],
+      )
 
-    _, p_value, _ = coint(df_a["c"], df_b["c"])
-    norm_a = (df_a["c"] / df_a["c"].iloc[0]) * 100
-    norm_b = (df_b["c"] / df_b["c"].iloc[0]) * 100
-    spread = norm_a - norm_b
-    z_score = (
-        spread.iloc[-1] - spread.rolling(FINESTRA).mean().iloc[-1]
-    ) / spread.rolling(FINESTRA).std().iloc[-1]
+      norm_a = (df_a["c"] / df_a["c"].iloc[0]) * 100
+      norm_b = (df_b["c"] / df_b["c"].iloc[0]) * 100
+      spread = norm_a - norm_b
+      z = (
+          spread.iloc[-1] - spread.rolling(FINESTRA).mean().iloc[-1]
+      ) / spread.rolling(FINESTRA).std().iloc[-1]
 
-    prezzo_a = df_a["c"].iloc[-1]
-    prezzo_b = df_b["c"].iloc[-1]
-    nome_coppia = f"{sym_a} vs {sym_b}"
+      prezzo_att_a = df_a["c"].iloc[-1]
+      prezzo_att_b = df_b["c"].iloc[-1]
 
-    # Controlla se c'e' una posizione aperta su questa coppia da chiudere
-    pos_esistente = next(
-        (p for p in wallet["posizioni_aperte"] if p["coppia"] == nome_coppia),
-        None,
-    )
-    if pos_esistente:
       chiudi = False
       motivo = ""
-      if abs(z_score) > STOP_LOSS_Z:
+      if abs(z) >= STOP_LOSS_Z:
         chiudi = True
-        motivo = "STOP-LOSS"
-      elif pos_esistente["direzione"] == "LONG_SPREAD" and z_score >= -SOGLIA_Z_OUT:
+        motivo = f"STOP-LOSS (Z={z:.2f})"
+      elif pos["direzione"] == "SHORT_SPREAD" and z <= SOGLIA_USCITA:
         chiudi = True
-        motivo = "TAKE PROFIT (Mean Reversion)"
-      elif pos_esistente["direzione"] == "SHORT_SPREAD" and z_score <= SOGLIA_Z_OUT:
+        motivo = f"PROFITTO (Z={z:.2f})"
+      elif pos["direzione"] == "LONG_SPREAD" and z >= -SOGLIA_USCITA:
         chiudi = True
-        motivo = "TAKE PROFIT (Mean Reversion)"
+        motivo = f"PROFITTO (Z={z:.2f})"
 
       if chiudi:
-        if pos_esistente["direzione"] == "LONG_SPREAD":
-          pnl_a = (prezzo_a - pos_esistente["entry_a"]) * pos_esistente["qty_a"]
-          pnl_b = (pos_esistente["entry_b"] - prezzo_b) * pos_esistente["qty_b"]
-        else:
-          pnl_a = (pos_esistente["entry_a"] - prezzo_a) * pos_esistente["qty_a"]
-          pnl_b = (prezzo_b - pos_esistente["entry_b"]) * pos_esistente["qty_b"]
-
-        pnl_lordo = pnl_a + pnl_b
-        comm_uscita = pos_esistente["capitale_allocato"] * COMMISSIONE
-        pnl_netto = pnl_lordo - comm_uscita
-
-        wallet["saldo_usdt"] += pos_esistente["capitale_allocato"] + pnl_netto
-        wallet["posizioni_aperte"].remove(pos_esistente)
-        wallet["storico_operazioni"].insert(0, {
-            "Data Chiusura": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M"),
-            "Coppia": nome_coppia,
-            "Direzione": pos_esistente["direzione"],
-            "Motivo": motivo,
-            "PnL Netto ($)": round(pnl_netto, 2),
-        })
-        wallet["log_esecuzioni"].insert(
-            0, f"💰 CHIUSA {nome_coppia} ({motivo}) | PnL: {pnl_netto:+.2f}$"
+        pnl_a = (
+            (prezzo_att_a - pos["prezzo_limite_a"]) * pos["qty_a"]
+            if pos["lato_a"] == "BUY"
+            else (pos["prezzo_limite_a"] - prezzo_att_a) * pos["qty_a"]
         )
-      continue
+        pnl_b = (
+            (prezzo_att_b - pos["prezzo_limite_b"]) * pos["qty_b"]
+            if pos["lato_b"] == "BUY"
+            else (pos["prezzo_limite_b"] - prezzo_att_b) * pos["qty_b"]
+        )
+        comm_uscita = (pos["valore_usd"] * 2) * COMMISSIONE
+        pnl_netto = pnl_a + pnl_b - comm_uscita - pos.get("commissioni_pagate", 0)
 
-    # Se non ci sono posizioni aperte, valuta nuovo ingresso con Range Limite
-    if p_value < 0.05 and wallet["saldo_usdt"] >= 1000:
-      allocazione = min(2000.0, wallet["saldo_usdt"] * 0.25)
-      meta = allocazione / 2.0
-
-      if z_score < -SOGLIA_Z_IN:
-        limit_a = round(prezzo_a * (1 - RANGE_PCT), 4)
-        limit_b = round(prezzo_b * (1 + RANGE_PCT), 4)
-        wallet["ordini_limite_attivi"].append({
-            "pair_a": sym_a,
-            "pair_b": sym_b,
-            "direzione": "LONG_SPREAD",
-            "limit_a": limit_a,
-            "limit_b": limit_b,
-            "qty_a": meta / limit_a,
-            "qty_b": meta / limit_b,
-            "capitale_allocato": allocazione,
-            "z_score": round(float(z_score), 2),
-        })
-        wallet["log_esecuzioni"].insert(
+        wallet["liquidita"] += (pos["valore_usd"] * 2) + pnl_netto
+        wallet["storico_chiusi"].insert(
             0,
-            f"📌 NUOVO ORDINE LIMITE LONG {nome_coppia} | Range: Compra {sym_a} <="
-            f" {limit_a}$ / Vendi {sym_b} >= {limit_b}$",
+            {
+                "Coppia": pos["coppia"],
+                "Direzione": pos["direzione"],
+                "Motivo": motivo,
+                "PnL Netto ($)": round(pnl_netto, 2),
+                "Rendimento %": round(
+                    (pnl_netto / (pos["valore_usd"] * 2)) * 100, 2
+                ),
+                "Chiusura": datetime.now(timezone.utc).strftime(
+                    "%Y-%m-%d %H:%M"
+                ),
+            },
         )
-      elif z_score > SOGLIA_Z_IN:
-        limit_a = round(prezzo_a * (1 + RANGE_PCT), 4)
-        limit_b = round(prezzo_b * (1 - RANGE_PCT), 4)
-        wallet["ordini_limite_attivi"].append({
-            "pair_a": sym_a,
-            "pair_b": sym_b,
-            "direzione": "SHORT_SPREAD",
-            "limit_a": limit_a,
-            "limit_b": limit_b,
-            "qty_a": meta / limit_a,
-            "qty_b": meta / limit_b,
-            "capitale_allocato": allocazione,
-            "z_score": round(float(z_score), 2),
-        })
-        wallet["log_esecuzioni"].insert(
-            0,
-            f"📌 NUOVO ORDINE LIMITE SHORT {nome_coppia} | Range: Vendi {sym_a} >="
-            f" {limit_a}$ / Compra {sym_b} <= {limit_b}$",
+        aggiungi_log(
+            wallet, f"💰 CHIUSO {pos['coppia']} [{motivo}]: {pnl_netto:+.2f}$"
+        )
+      else:
+        ancora_aperte.append(pos)
+    except Exception:
+      ancora_aperte.append(pos)
+
+  wallet["posizioni_aperte"] = ancora_aperte
+
+  # 3. Scansione nuove opportunità (max 2 posizioni contemporanee)
+  if len(wallet["posizioni_aperte"]) < 2:
+    coppie_attive = {p["coppia"] for p in wallet["posizioni_aperte"]}
+    for sym_a, sym_b in COPPIE:
+      nome_coppia = f"{sym_a} vs {sym_b}"
+      if nome_coppia in coppie_attive:
+        continue
+      if sym_a not in tickers or sym_b not in tickers:
+        continue
+
+      vol_a = (tickers[sym_a].get("quoteVolume") or 0) * tickers[sym_a]["last"]
+      vol_b = (tickers[sym_b].get("quoteVolume") or 0) * tickers[sym_b]["last"]
+      if vol_a < VOLUME_MINIMO_USD or vol_b < VOLUME_MINIMO_USD:
+        continue
+
+      try:
+        df_a = pd.DataFrame(
+            exchange.fetch_ohlcv(
+                sym_a, timeframe=TIMEFRAME, limit=FINESTRA + 20
+            ),
+            columns=["ts", "o", "h", "l", "c", "v"],
+        )
+        df_b = pd.DataFrame(
+            exchange.fetch_ohlcv(
+                sym_b, timeframe=TIMEFRAME, limit=FINESTRA + 20
+            ),
+            columns=["ts", "o", "h", "l", "c", "v"],
         )
 
-  wallet["log_esecuzioni"] = wallet["log_esecuzioni"][:30]
+        _, p_val, _ = coint(df_a["c"], df_b["c"])
+        if p_val >= 0.05:
+          continue
+
+        norm_a = (df_a["c"] / df_a["c"].iloc[0]) * 100
+        norm_b = (df_b["c"] / df_b["c"].iloc[0]) * 100
+        spread = norm_a - norm_b
+        z = (
+            spread.iloc[-1] - spread.rolling(FINESTRA).mean().iloc[-1]
+        ) / spread.rolling(FINESTRA).std().iloc[-1]
+
+        pa = df_a["c"].iloc[-1]
+        pb = df_b["c"].iloc[-1]
+        valore_gamba = (wallet["liquidita"] * ALLOCAZIONE_TRADE) / 2
+
+        if valore_gamba < 100:
+          break
+
+        if z > SOGLIA_INGRESSO:
+          lim_a = round(pa * (1 + RANGE_LIMITE), 4)
+          lim_b = round(pb * (1 - RANGE_LIMITE), 4)
+          wallet["ordini_pendenti"].append({
+              "coppia": nome_coppia,
+              "direzione": "SHORT_SPREAD",
+              "simbolo_a": sym_a,
+              "simbolo_b": sym_b,
+              "lato_a": "SELL",
+              "lato_b": "BUY",
+              "prezzo_limite_a": lim_a,
+              "prezzo_limite_b": lim_b,
+              "qty_a": valore_gamba / lim_a,
+              "qty_b": valore_gamba / lim_b,
+              "valore_usd": valore_gamba,
+              "z_ingresso": round(z, 2),
+          })
+          aggiungi_log(
+              wallet,
+              f"📌 NUOVO ORDINE LIMITE {nome_coppia} (Z={z:.2f}, p={p_val:.3f})",
+          )
+          break
+        elif z < -SOGLIA_INGRESSO:
+          lim_a = round(pa * (1 - RANGE_LIMITE), 4)
+          lim_b = round(pb * (1 + RANGE_LIMITE), 4)
+          wallet["ordini_pendenti"].append({
+              "coppia": nome_coppia,
+              "direzione": "LONG_SPREAD",
+              "simbolo_a": sym_a,
+              "simbolo_b": sym_b,
+              "lato_a": "BUY",
+              "lato_b": "SELL",
+              "prezzo_limite_a": lim_a,
+              "prezzo_limite_b": lim_b,
+              "qty_a": valore_gamba / lim_a,
+              "qty_b": valore_gamba / lim_b,
+              "valore_usd": valore_gamba,
+              "z_ingresso": round(z, 2),
+          })
+          aggiungi_log(
+              wallet,
+              f"📌 NUOVO ORDINE LIMITE {nome_coppia} (Z={z:.2f}, p={p_val:.3f})",
+          )
+          break
+      except Exception:
+        continue
+
+  if not wallet["ordini_pendenti"] and not wallet["posizioni_aperte"]:
+    aggiungi_log(
+        wallet, "Scansione 8 coppie (15m) completata: nessun Z-Score > 1.75"
+    )
+
   salva_wallet(wallet)
 
 
