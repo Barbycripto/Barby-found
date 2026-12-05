@@ -1,0 +1,36 @@
+name: Quant Crypto Paper Bot
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  run-bot:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install ccxt pandas numpy statsmodels
+
+      - name: Run Auto Trader
+        run: |
+          python auto_trader.py
+
+      - name: Commit updated wallet
+        run: |
+          git config --local user.email "bot@quantlab.local"
+          git config --local user.name "Quant Paper Bot"
+          git add paper_wallet.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Update paper wallet" && git push)
