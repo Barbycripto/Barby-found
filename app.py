@@ -107,9 +107,12 @@ with tab1:
 
         @st.cache_data(ttl=120)
         def carica_candele_coppia(sa, sb):
-            ex = ccxt.bybit({"enableRateLimit": True})
-            ra = ex.fetch_ohlcv(sa, timeframe="15m", limit=60)
-            rb = ex.fetch_ohlcv(sb, timeframe="15m", limit=60)
+            ex = ccxt.kraken({"enableRateLimit": True})
+            markets = ex.load_markets()
+            sa_ok = sa if sa in markets else sa.replace("/USDT", "/USD")
+            sb_ok = sb if sb in markets else sb.replace("/USDT", "/USD")
+            ra = ex.fetch_ohlcv(sa_ok, timeframe="15m", limit=60)
+            rb = ex.fetch_ohlcv(sb_ok, timeframe="15m", limit=60)
             dfa = pd.DataFrame(ra, columns=["ts", "o", "h", "l", "c", "v"])
             dfb = pd.DataFrame(rb, columns=["ts", "o", "h", "l", "c", "v"])
             dfa["time"] = pd.to_datetime(dfa["ts"], unit="ms")
@@ -279,7 +282,7 @@ with tab3:
             index=0,
         )
 
-    @st.cache_data(ttl=86400)  # Auto-aggiornamento automatico ogni 24 ore (86400 secondi)
+    @st.cache_data(ttl=86400)
     def scarica_dati_calcio(codice, slug):
         frames = []
         for stg in stagioni:
@@ -298,7 +301,6 @@ with tab3:
             except Exception:
                 continue
 
-        # Integrazione partite giocate nelle ultime 24 ore (Open-Matchday 2026/27)
         open_urls = [
             f"https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/2026-27/{slug}/results.csv",
             f"https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/{slug}.csv",
