@@ -31,6 +31,7 @@ CAMPIONATI_TOP3 = {
 
 STAGIONI_5_ANNI = ["2122", "2223", "2324", "2425", "2526", "2627"]
 RISULTATI_TARGET = ["2:1", "1:2", "3:1", "1:3", "1:1", "2:2", "2:3", "3:2"]
+
 QUOTE_FISSE_DEFAULT = {
     "2:1": 9.50,
     "1:2": 11.00,
@@ -41,6 +42,48 @@ QUOTE_FISSE_DEFAULT = {
     "2:3": 26.00,
     "3:2": 24.00,
 }
+
+PROSSIME_PARTITE_CALENDARIO = [
+    {"Data": "06/12/2026 16:15", "Campionato": "Spagna (La Liga)", "Casa": "Athletic Bilbao", "Trasferta": "Real Madrid"},
+    {"Data": "06/12/2026 17:30", "Campionato": "Inghilterra (Premier League)", "Casa": "Tottenham", "Trasferta": "Arsenal"},
+    {"Data": "06/12/2026 18:00", "Campionato": "Italia (Serie A)", "Casa": "Juventus", "Trasferta": "Udinese"},
+    {"Data": "06/12/2026 18:30", "Campionato": "Spagna (La Liga)", "Casa": "Getafe", "Trasferta": "Valencia"},
+    {"Data": "06/12/2026 20:45", "Campionato": "Italia (Serie A)", "Casa": "Milan", "Trasferta": "Parma"},
+    {"Data": "06/12/2026 21:00", "Campionato": "Spagna (La Liga)", "Casa": "Atletico Madrid", "Trasferta": "Betis"},
+    {"Data": "07/12/2026 18:30", "Campionato": "Italia (Serie A)", "Casa": "Venezia", "Trasferta": "Sassuolo"},
+    {"Data": "07/12/2026 20:45", "Campionato": "Italia (Serie A)", "Casa": "Fiorentina", "Trasferta": "Cagliari"},
+    {"Data": "07/12/2026 21:00", "Campionato": "Spagna (La Liga)", "Casa": "Sevilla", "Trasferta": "Malaga"},
+    {"Data": "11/12/2026 20:45", "Campionato": "Italia (Serie A)", "Casa": "Udinese", "Trasferta": "Frosinone"},
+    {"Data": "11/12/2026 21:00", "Campionato": "Spagna (La Liga)", "Casa": "Elche", "Trasferta": "Sevilla"},
+    {"Data": "12/12/2026 14:00", "Campionato": "Spagna (La Liga)", "Casa": "Levante", "Trasferta": "Alaves"},
+    {"Data": "12/12/2026 15:00", "Campionato": "Italia (Serie A)", "Casa": "Cagliari", "Trasferta": "Venezia"},
+    {"Data": "12/12/2026 16:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Fulham", "Trasferta": "Brentford"},
+    {"Data": "12/12/2026 16:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Ipswich", "Trasferta": "Newcastle"},
+    {"Data": "12/12/2026 16:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Liverpool", "Trasferta": "Leeds"},
+    {"Data": "12/12/2026 16:15", "Campionato": "Spagna (La Liga)", "Casa": "Villarreal", "Trasferta": "Vallecano"},
+    {"Data": "12/12/2026 18:00", "Campionato": "Italia (Serie A)", "Casa": "Lecce", "Trasferta": "Sassuolo"},
+    {"Data": "12/12/2026 18:30", "Campionato": "Inghilterra (Premier League)", "Casa": "Man City", "Trasferta": "Chelsea"},
+    {"Data": "12/12/2026 18:30", "Campionato": "Spagna (La Liga)", "Casa": "Malaga", "Trasferta": "Barcelona"},
+    {"Data": "12/12/2026 20:45", "Campionato": "Italia (Serie A)", "Casa": "Como", "Trasferta": "Bologna"},
+    {"Data": "12/12/2026 21:00", "Campionato": "Spagna (La Liga)", "Casa": "Betis", "Trasferta": "Racing Santander"},
+    {"Data": "13/12/2026 12:30", "Campionato": "Italia (Serie A)", "Casa": "Lazio", "Trasferta": "Roma"},
+    {"Data": "13/12/2026 14:00", "Campionato": "Spagna (La Liga)", "Casa": "Atletico Madrid", "Trasferta": "Valencia"},
+    {"Data": "13/12/2026 15:00", "Campionato": "Italia (Serie A)", "Casa": "Inter", "Trasferta": "Torino"},
+    {"Data": "13/12/2026 15:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Brighton", "Trasferta": "Everton"},
+    {"Data": "13/12/2026 15:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Sunderland", "Trasferta": "Nott'm Forest"},
+    {"Data": "13/12/2026 15:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Arsenal", "Trasferta": "Bournemouth"},
+    {"Data": "13/12/2026 16:15", "Campionato": "Spagna (La Liga)", "Casa": "La Coruna", "Trasferta": "Athletic Bilbao"},
+    {"Data": "13/12/2026 17:30", "Campionato": "Inghilterra (Premier League)", "Casa": "Coventry", "Trasferta": "Aston Villa"},
+    {"Data": "13/12/2026 18:00", "Campionato": "Italia (Serie A)", "Casa": "Parma", "Trasferta": "Fiorentina"},
+    {"Data": "13/12/2026 18:30", "Campionato": "Spagna (La Liga)", "Casa": "Sociedad", "Trasferta": "Getafe"},
+    {"Data": "13/12/2026 20:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Crystal Palace", "Trasferta": "Man United"},
+    {"Data": "13/12/2026 20:45", "Campionato": "Italia (Serie A)", "Casa": "Napoli", "Trasferta": "Milan"},
+    {"Data": "13/12/2026 21:00", "Campionato": "Spagna (La Liga)", "Casa": "Real Madrid", "Trasferta": "Osasuna"},
+    {"Data": "14/12/2026 18:30", "Campionato": "Italia (Serie A)", "Casa": "Atalanta", "Trasferta": "Genoa"},
+    {"Data": "14/12/2026 20:45", "Campionato": "Italia (Serie A)", "Casa": "Juventus", "Trasferta": "Monza"},
+    {"Data": "14/12/2026 21:00", "Campionato": "Inghilterra (Premier League)", "Casa": "Hull", "Trasferta": "Tottenham"},
+    {"Data": "14/12/2026 21:00", "Campionato": "Spagna (La Liga)", "Casa": "Espanol", "Trasferta": "Celta"},
+]
 
 COPPIE_SCANNER = [
     ("EURUSD=X", "GBPUSD=X", "Azioni / Forex / Commodity (Yahoo)"),
@@ -197,7 +240,13 @@ def esegui_backtest_coppia(sa, sb, periodo="1y", finestra=30, z_in=1.5, z_out=0.
         return None
 
 
-tab1, tab2, tab3 = st.tabs(["📡 Portafoglio Bot Live", "🧪 Laboratorio & Backtest", "⚽ Analisi Storica Calcio (2021–2026)"])
+tab1, tab2, tab3 = st.tabs(
+    [
+        "📡 Portafoglio Bot Live",
+        "🧪 Laboratorio & Backtest",
+        "⚽ Analisi Storica Calcio (2021–2026)",
+    ]
+)
 
 # ==============================================================================
 # TAB 1: PORTAFOGLIO BOT LIVE
@@ -316,7 +365,7 @@ with tab1:
 
 
 # ==============================================================================
-# TAB 2: LABORATORIO & BACKTEST (CON AUTO-ATTIVAZIONE)
+# TAB 2: LABORATORIO & BACKTEST
 # ==============================================================================
 with tab2:
     st.subheader("🧪 Laboratorio & Backtest Pairs Trading (con Auto-Attivazione)")
@@ -441,7 +490,7 @@ with tab2:
 
 
 # ==============================================================================
-# TAB 3: ANALISI STORICA CALCIO TOP 3 CAMPIONATI (ITALIA, SPAGNA, INGHILTERRA)
+# TAB 3: ANALISI STORICA CALCIO TOP 3 CAMPIONATI (2021-2026) + TOP 3 + CALENDARIO
 # ==============================================================================
 @st.cache_data(ttl=3600)
 def carica_dati_top3_campionati():
@@ -483,7 +532,6 @@ def carica_dati_top3_campionati():
                             "Anno": int(row["DataObj"].year),
                             "RisultatoSquadra": ris_casa,
                             "ScoreReale": f"{hg}:{ag}",
-                            "Quota1X2": avg_h if hg > ag else (avg_d if hg == ag else avg_a),
                             "QuotaH": avg_h,
                             "QuotaD": avg_d,
                             "QuotaA": avg_a,
@@ -499,7 +547,6 @@ def carica_dati_top3_campionati():
                             "Anno": int(row["DataObj"].year),
                             "RisultatoSquadra": ris_trasf,
                             "ScoreReale": f"{hg}:{ag}",
-                            "Quota1X2": avg_a if ag > hg else (avg_d if hg == ag else avg_h),
                             "QuotaH": avg_h,
                             "QuotaD": avg_d,
                             "QuotaA": avg_a,
@@ -524,29 +571,87 @@ def calcola_quota_risultato_esatto(row, ris_target):
     return round(base * fattore, 2)
 
 
+def analizza_statistiche_squadre(df_base, squadre_list, risultati_list):
+    righe_rit = []
+    for sq in squadre_list:
+        sub_sq = df_base[df_base["Squadra"] == sq].sort_values("Data").reset_index(drop=True)
+        if len(sub_sq) < 5:
+            continue
+        n_part = len(sub_sq)
+        hit_mask = sub_sq["RisultatoSquadra"].isin(risultati_list).values
+        n_hit = int(hit_mask.sum())
+        freq_pct = (n_hit / n_part) * 100.0
+
+        ritardi_storici = []
+        cont = 0
+        ultima_data_str = "Mai nel periodo"
+        for idx_m, is_hit in enumerate(hit_mask):
+            if is_hit:
+                ritardi_storici.append(cont)
+                cont = 0
+                ultima_data_str = sub_sq.loc[idx_m, "Data"].strftime("%d/%m/%y")
+            else:
+                cont += 1
+        ritardo_attuale = cont
+        ritardo_max = max(ritardi_storici + [ritardo_attuale]) if (ritardi_storici or ritardo_attuale > 0) else 0
+        ritardo_medio = round(float(np.mean(ritardi_storici)), 1) if ritardi_storici else float(ritardo_attuale)
+        pressione = round(ritardo_attuale / ritardo_medio, 2) if ritardo_medio > 0 else 0.0
+
+        quote_match = []
+        for _, rm in sub_sq.iterrows():
+            qs = [calcola_quota_risultato_esatto(rm, r_t) for r_t in risultati_list]
+            q_comb = 1.0 / sum(1.0 / q for q in qs)
+            quote_match.append(q_comb)
+        q_media_bk = float(np.mean(quote_match))
+        prob_implicita = (1.0 / q_media_bk) * 100.0 if q_media_bk > 0 else 0.0
+
+        righe_rit.append(
+            {
+                "Squadra": sq,
+                "Campionato": sub_sq["Campionato"].iloc[0],
+                "Partite": n_part,
+                "Uscite": n_hit,
+                "Freq. Storica %": round(freq_pct, 1),
+                "Prob. Implicita BK %": round(prob_implicita, 1),
+                "Scostamento %": round(freq_pct - prob_implicita, 1),
+                "Quota Media BK": round(q_media_bk, 2),
+                "Ritardo Attuale": ritardo_attuale,
+                "Ritardo Medio": ritardo_medio,
+                "Ritardo Max 5Y": ritardo_max,
+                "Indice Pressione": pressione,
+                "Ultima Uscita": ultima_data_str,
+            }
+        )
+    if not righe_rit:
+        return pd.DataFrame()
+    return pd.DataFrame(righe_rit)
+
+
 with tab3:
-    st.subheader("⚽ Storico Calcio: Italia, Spagna e Inghilterra (2021–2026)")
+    st.subheader("⚽ Storico 3 Campionati (Italia, Spagna, Inghilterra 2021–2026) & Probabilità Top 3")
     df_calcio = carica_dati_top3_campionati()
 
     if df_calcio.empty:
         st.warning("Impossibile scaricare i dati storici al momento. Riprova tra qualche secondo.")
     else:
-        f1, f2 = st.columns([1, 2])
+        f1, f2, f3 = st.columns([1.2, 1, 1.8])
         camp_scelti = f1.multiselect(
-            "Campionati",
+            "Campionati (Top 3)",
             options=list(CAMPIONATI_TOP3.keys()),
             default=list(CAMPIONATI_TOP3.keys()),
         )
-        df_camp = df_calcio[df_calcio["Campionato"].isin(camp_scelti)]
-        tutte_squadre = sorted(df_camp["Squadra"].unique().tolist())
+        luogo_scelto = f2.selectbox(
+            "Luogo Partite",
+            ["Tutte (Casa + Trasferta)", "Solo in Casa", "Solo in Trasferta"],
+        )
 
-        tutte_flag = f2.checkbox("Seleziona TUTTE le squadre dei campionati scelti", value=False)
-        if tutte_flag:
-            squadre_scelte = tutte_squadre
-            f2.caption(f"Selezionate tutte le {len(squadre_scelte)} squadre.")
-        else:
-            default_sq = [s for s in ["Inter", "Juventus", "Milan", "Man City", "Arsenal", "Real Madrid", "Barcelona"] if s in tutte_squadre]
-            squadre_scelte = f2.multiselect("Squadre da analizzare", options=tutte_squadre, default=default_sq[:6])
+        df_camp = df_calcio[df_calcio["Campionato"].isin(camp_scelti)].copy()
+        if luogo_scelto == "Solo in Casa":
+            df_camp = df_camp[df_camp["Dove"] == "Casa"]
+        elif luogo_scelto == "Solo in Trasferta":
+            df_camp = df_camp[df_camp["Dove"] == "Trasferta"]
+
+        tutte_squadre = sorted(df_camp["Squadra"].unique().tolist())
 
         st.markdown("**📅 Filtro Calendario (gg/mm/aa)**")
         c_cal1, c_cal2, c_cal3 = st.columns(3)
@@ -582,81 +687,101 @@ with tab3:
             if cols_flag[idx_r].checkbox(ris, value=(ris in ["2:1", "1:2", "1:1"])):
                 risultati_attivi.append(ris)
 
+        df_periodo = df_camp[
+            (df_camp["Data"].dt.date >= data_dal)
+            & (df_camp["Data"].dt.date <= data_al)
+        ].copy()
+
+        # ----------------------------------------------------------------------
+        # RADAR TOP 3 SQUADRE & PROBABILITÀ COMBINATA SU 3 SQUADRE
+        # ----------------------------------------------------------------------
+        top3_names = []
+        if risultati_attivi and not df_periodo.empty:
+            st.divider()
+            st.subheader(f"🏆 Radar Top 3 Squadre & Probabilità Combinata ({luogo_scelto})")
+            df_all_stats = analizza_statistiche_squadre(df_periodo, tutte_squadre, risultati_attivi)
+            if not df_all_stats.empty:
+                df_top3 = df_all_stats.sort_values(
+                    by=["Indice Pressione", "Ritardo Attuale", "Freq. Storica %"],
+                    ascending=[False, False, False],
+                ).head(3)
+                top3_names = df_top3["Squadra"].tolist()
+
+                probs_singole = [min(0.95, max(0.01, p / 100.0)) for p in df_top3["Freq. Storica %"].tolist()]
+                prob_almeno_una = (1.0 - np.prod([1.0 - p for p in probs_singole])) * 100.0
+                prob_bk_singole = [min(0.95, max(0.01, p / 100.0)) for p in df_top3["Prob. Implicita BK %"].tolist()]
+                prob_bk_almeno_una = (1.0 - np.prod([1.0 - p for p in prob_bk_singole])) * 100.0
+
+                pt1, pt2, pt3 = st.columns(3)
+                pt1.metric(
+                    "🎯 Probabilità Combinata Top 3 Squadre",
+                    f"{prob_almeno_una:.1f}%",
+                    f"Implicita Bookmaker: {prob_bk_almeno_una:.1f}%",
+                )
+                pt2.metric(
+                    "🥇 Top 3 Squadre Individuate",
+                    " | ".join(top3_names),
+                    f"Risultati: {', '.join(risultati_attivi)}",
+                )
+                pt3.metric(
+                    "🔥 Ritardo / Pressione Media Top 3",
+                    f"{df_top3['Ritardo Attuale'].mean():.1f} turni",
+                    f"Pressione: {df_top3['Indice Pressione'].mean():.2f}x",
+                )
+                st.dataframe(df_top3, use_container_width=True, hide_index=True)
+
+        # ----------------------------------------------------------------------
+        # PROSSIME PARTITE IN CALENDARIO (SERIE A, LA LIGA, PREMIER LEAGUE)
+        # ----------------------------------------------------------------------
+        st.divider()
+        st.subheader("🗓️ Prossime Partite in Calendario (Dicembre 2026 — Top 3 Campionati)")
+        df_cal_next = pd.DataFrame(PROSSIME_PARTITE_CALENDARIO)
+        df_cal_next = df_cal_next[df_cal_next["Campionato"].isin(camp_scelti)].copy()
+        solo_top3_cal = st.checkbox("Evidenzia / Filtra solo partite delle Top 3 Squadre in ritardo", value=False)
+        if not df_cal_next.empty:
+            def segna_top3(row):
+                match_t3 = []
+                if row["Casa"] in top3_names:
+                    match_t3.append(f"🔥 {row['Casa']} (Casa)")
+                if row["Trasferta"] in top3_names:
+                    match_t3.append(f"🔥 {row['Trasferta']} (Trasferta)")
+                return " | ".join(match_t3) if match_t3 else "-"
+
+            df_cal_next["Focus Top 3"] = df_cal_next.apply(segna_top3, axis=1)
+            if solo_top3_cal and top3_names:
+                df_cal_next = df_cal_next[df_cal_next["Focus Top 3"] != "-"]
+            st.dataframe(df_cal_next, use_container_width=True, hide_index=True)
+
+        # Selezione squadre per dettaglio e Fibonacci
+        auto_top3 = f3.checkbox("Usa automaticamente le Top 3 Squadre in ritardo", value=True)
+        tutte_flag = f3.checkbox("Seleziona TUTTE le squadre dei 3 campionati", value=False)
+
+        if auto_top3 and top3_names:
+            squadre_scelte = top3_names
+            f3.caption(f"Top 3 attive ({luogo_scelto}): {', '.join(squadre_scelte)}")
+        elif tutte_flag:
+            squadre_scelte = tutte_squadre
+            f3.caption(f"Selezionate tutte le {len(squadre_scelte)} squadre.")
+        else:
+            default_sq = [s for s in ["Inter", "Juventus", "Milan", "Man City", "Arsenal", "Real Madrid", "Barcelona"] if s in tutte_squadre]
+            squadre_scelte = f3.multiselect("Squadre da analizzare", options=tutte_squadre, default=default_sq[:3])
+
         if not squadre_scelte or not risultati_attivi:
             st.info("Seleziona almeno una squadra e un risultato esatto per avviare analisi e simulazione.")
         else:
-            df_filt = df_camp[
-                (df_camp["Squadra"].isin(squadre_scelte))
-                & (df_camp["Data"].dt.date >= data_dal)
-                & (df_camp["Data"].dt.date <= data_al)
-            ].copy()
-
             st.divider()
-            st.subheader("⏱️ Analisi Ritardi (Ultimi 5 Anni) & Confronto Quote Bookmaker")
-            righe_ritardi = []
-            for sq in squadre_scelte:
-                sub_sq = df_filt[df_filt["Squadra"] == sq].sort_values("Data").reset_index(drop=True)
-                if sub_sq.empty:
-                    continue
-                n_part = len(sub_sq)
-                hit_mask = sub_sq["RisultatoSquadra"].isin(risultati_attivi).values
-                n_hit = int(hit_mask.sum())
-                freq_pct = (n_hit / n_part) * 100.0
+            st.subheader(f"⏱️ Dettaglio Ritardi (2021–2026) & Quote Bookmaker ({luogo_scelto})")
+            df_rit = analizza_statistiche_squadre(df_periodo, squadre_scelte, risultati_attivi)
 
-                ritardi_storici = []
-                cont = 0
-                ultima_data_str = "Mai nel periodo"
-                for idx_m, is_hit in enumerate(hit_mask):
-                    if is_hit:
-                        ritardi_storici.append(cont)
-                        cont = 0
-                        ultima_data_str = sub_sq.loc[idx_m, "Data"].strftime("%d/%m/%y")
-                    else:
-                        cont += 1
-                ritardo_attuale = cont
-                ritardo_max = max(ritardi_storici + [ritardo_attuale]) if (ritardi_storici or ritardo_attuale > 0) else 0
-                ritardo_medio = round(float(np.mean(ritardi_storici)), 1) if ritardi_storici else float(ritardo_attuale)
-                pressione = round(ritardo_attuale / ritardo_medio, 2) if ritardo_medio > 0 else 0.0
-
-                quote_match = []
-                for _, rm in sub_sq.iterrows():
-                    qs = [calcola_quota_risultato_esatto(rm, r_t) for r_t in risultati_attivi]
-                    q_comb = 1.0 / sum(1.0 / q for q in qs)
-                    quote_match.append(q_comb)
-                q_media_bk = float(np.mean(quote_match))
-                prob_implicita = (1.0 / q_media_bk) * 100.0 if q_media_bk > 0 else 0.0
-
-                righe_ritardi.append(
-                    {
-                        "Squadra": sq,
-                        "Campionato": sub_sq["Campionato"].iloc[0],
-                        "Partite": n_part,
-                        "Uscite": n_hit,
-                        "Freq. Storica %": round(freq_pct, 1),
-                        "Prob. Implicita BK %": round(prob_implicita, 1),
-                        "Scostamento %": round(freq_pct - prob_implicita, 1),
-                        "Quota Media BK": round(q_media_bk, 2),
-                        "Ritardo Attuale": ritardo_attuale,
-                        "Ritardo Medio": ritardo_medio,
-                        "Ritardo Max 5Y": ritardo_max,
-                        "Indice Pressione": pressione,
-                        "Ultima Uscita": ultima_data_str,
-                    }
-                )
-
-            df_rit = pd.DataFrame(righe_ritardi).sort_values("Ritardo Attuale", ascending=False)
             if not df_rit.empty:
-                kr1, kr2, kr3 = st.columns(3)
-                top_rit = df_rit.iloc[0]
-                kr1.metric("🔥 Ritardo Attuale Massimo", f"{int(top_rit['Ritardo Attuale'])} turni", f"{top_rit['Squadra']} (Max 5Y: {int(top_rit['Ritardo Max 5Y'])})")
-                top_pres = df_rit.sort_values("Indice Pressione", ascending=False).iloc[0]
-                kr2.metric("⚡ Massima Pressione (Attuale/Medio)", f"{top_pres['Indice Pressione']:.2f}x", f"{top_pres['Squadra']} ({int(top_pres['Ritardo Attuale'])} vs {top_pres['Ritardo Medio']})")
-                kr3.metric("📊 Frequenza Media Osservata", f"{df_rit['Freq. Storica %'].mean():.1f}%", f"Implicita BK: {df_rit['Prob. Implicita BK %'].mean():.1f}%")
-
+                df_rit = df_rit.sort_values("Ritardo Attuale", ascending=False)
                 st.dataframe(df_rit, use_container_width=True, hide_index=True)
 
                 st.markdown("**📆 Distribuzione Risultati Esatti per Singolo Anno (2021–2026)**")
-                df_anni = df_filt[df_filt["RisultatoSquadra"].isin(risultati_attivi)]
+                df_anni = df_periodo[
+                    (df_periodo["Squadra"].isin(squadre_scelte))
+                    & (df_periodo["RisultatoSquadra"].isin(risultati_attivi))
+                ]
                 if not df_anni.empty:
                     piv = pd.pivot_table(
                         df_anni,
@@ -669,8 +794,11 @@ with tab3:
                     piv["Totale 5 Anni"] = piv.sum(axis=1)
                     st.dataframe(piv, use_container_width=True)
 
+            # ------------------------------------------------------------------
+            # PROGRESSIONE FIBONACCI DA 1 EURO A SQUADRA + BUDGET MIN 5€
+            # ------------------------------------------------------------------
             st.divider()
-            st.subheader("📐 Simulazione Metodo Fibonacci (Puntata Iniziale 1,00 € a Squadra)")
+            st.subheader(f"📐 Simulazione Metodo Fibonacci — Puntata Iniziale 1,00 € ({luogo_scelto})")
             cf1, cf2, cf3 = st.columns(3)
             puntata_base = cf1.number_input("Puntata Iniziale per Squadra (€)", min_value=1.0, max_value=100.0, value=1.0, step=1.0)
             bankroll_sq = cf2.number_input("Budget / Bankroll per Squadra (€)", min_value=5.0, max_value=5000.0, value=50.0, step=5.0)
@@ -684,7 +812,7 @@ with tab3:
 
             righe_fib = []
             for sq in squadre_scelte:
-                sub_sq = df_filt[df_filt["Squadra"] == sq].sort_values("Data").reset_index(drop=True)
+                sub_sq = df_periodo[df_periodo["Squadra"] == sq].sort_values("Data").reset_index(drop=True)
                 if sub_sq.empty:
                     continue
                 saldo = bankroll_sq
