@@ -1,13 +1,13 @@
 import json
 import os
-import streamlit as st
+import ccxt
+import yfinance as yf
 import pandas as pd
 import numpy as np
-import yfinance as yf
-import ccxt
-import requests
 import plotly.graph_objects as go
+import requests
 from statsmodels.tsa.stattools import coint
+import streamlit as st
 
 st.set_page_config(page_title="Quant Multi-Asset & Calcio 2-1", layout="wide")
 
@@ -16,288 +16,295 @@ WALLET_FILE = "paper_wallet.json"
 def carica_wallet():
     if os.path.exists(WALLET_FILE):
         with open(WALLET_FILE, "r") as f:
-            return json.load(f)
+            data = json.load(f)
+            data.setdefault("capitale_iniziale", 10000.0)
+            data.setdefault("capitale_disponibile", 10000.0)
+            data.setdefault("posizioni_aperte", [])
+            data.setdefault("ordini_limite", [])
+            data.setdefault("storico_operazioni", [])
+            data.setdefault("btc_lotti", [])
+            data.setdefault("btc_profitto_totale", 0.0)
+            data.setdefault("btc_cicli_chiusi", 0)
+            data.setdefault("commissioni_pagate", 0.0)
+            data.setdefault("volume_totale_usd", 0.0)
+            data.setdefault("log", [])
+            return data
     return {
         "capitale_iniziale": 10000.0,
         "capitale_disponibile": 10000.0,
-        "volume_30gg_usd": 0.0,
-        "commissioni_totali_usd": 0.0,
-        "ordini_limite": [],
         "posizioni_aperte": [],
-        "storico_trade": [],
+        "ordini_limite": [],
+        "storico_operazioni": [],
         "btc_lotti": [],
-        "btc_trade_completati": 0,
         "btc_profitto_totale": 0.0,
-        "storico_equity": [],
+        "btc_cicli_chiusi": 0,
+        "commissioni_pagate": 0.0,
+        "volume_totale_usd": 0.0,
         "log": []
     }
 
-def calcola_vip(volume):
-    if volume >= 10_000_000:
-        return "VIP 4", "0.020%", "0.040%"
-    elif volume >= 5_000_000:
-        return "VIP 3", "0.040%", "0.050%"
-    elif volume >= 1_000_000:
-        return "VIP 2", "0.060%", "0.075%"
-    elif volume >= 250_000:
-        return "VIP 1", "0.080%", "0.090%"
-    return "Base", "0.100%", "0.100%"
-
-st.title("🤖 Quant Multi-Asset Paper Bot & Analisi Calcio 2-1")
-
-col_top1, col_top2 = st.columns([4, 1])
-with col_top2:
-    if st.button("🔄 Aggiorna Live", use_container_width=True):
+col_titolo, col_aggiorna = st.columns([5, 1])
+with col_titolo:
+    st.title("🎯 Quant Multi-Asset Paper Bot & Analisi Calcio 2-1")
+with col_aggiorna:
+    st.write("")
+    if st.button("🔄 Aggiorna Live"):
         st.cache_data.clear()
         st.rerun()
 
+wallet = carica_wallet()
+
 tab1, tab2, tab3 = st.tabs([
-    "📡 Live Paper Bot (80 Coppie + BTC Scalper)",
+    "🤖 Live Paper Bot (80 Coppie + BTC Scalper)",
     "🧪 Backtest Manuale Coppie",
     "⚽ Statistiche 2-1 + Fibonacci (Live & Storico)"
 ])
 
+# ==========================================
+# TAB 1: LIVE PAPER BOT
+# ==========================================
 with tab1:
-    wallet = carica_wallet()
-    cap_init = wallet.get("capitale_iniziale", 10000.0)
-    cap_disp = wallet.get("capitale_disponibile", 10000.0)
-    vol_30g = wallet.get("volume_30gg_usd", 0.0)
-    comm_tot = wallet.get("commissioni_totali_usd", 0.0)
-    vip_nome, fee_m, fee_t = calcola_vip(vol_30g)
+    cap_init = wallet["capitale_iniziale"]
+    cap_disp = wallet["capitale_disponibile"]
+    pos_aperte = wallet["posizioni_aperte"]
+    ordini_lim = wallet["ordini_limite"]
+    storico = wallet["storico_operazioni"]
+    btc_lotti = wallet["btc_lotti"]
+    btc_prof = wallet["btc_profitto_totale"]
+    btc_cicli = wallet["btc_cicli_chiusi"]
+    comm_tot = wallet["commissioni_pagate"]
+    vol_tot = wallet["volume_totale_usd"]
 
-    capitale_impegnato = sum(p.get("allocazione", 0) for p in wallet.get("posizioni_aperte", [])) + sum(l.get("costo_usd", 0) for l in wallet.get("btc_lotti", []))
-    patrimonio_stimato = cap_disp + capitale_impegnato
-    pnl_totale = patrimonio_stimato - cap_init
+    cap_allocato = sum(p.get("allocazione", 0) for p in pos_aperte) + sum(l.get("costo_usd", 0) for l in btc_lotti)
+    patrimonio_tot = cap_disp + cap_allocato
+    pnl_netto = patrimonio_tot - cap_init
+    pnl_pct = (pnl_netto / cap_init) * 100 if cap_init > 0 else 0
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Patrimonio Totale", f"${patrimonio_stimato:,.2f}", f"${pnl_totale:+,.2f}")
-    c2.metric("Capitale Liquido", f"${cap_disp:,.2f}")
-    c3.metric("Livello Commissioni", vip_nome, f"Maker {fee_m} | Taker {fee_t}")
-    c4.metric("Volume 30gg / Fee Pagate", f"${vol_30g:,.0f}", f"-${comm_tot:,.2f} fee", delta_color="inverse")
-
-    st.divider()
-    st.subheader("📈 Curva dell'Equity del Portafoglio")
-
-    storico_eq = wallet.get("storico_equity", [])
-    if len(storico_eq) >= 2:
-        df_eq = pd.DataFrame(storico_eq)
-        eq_iniziale = df_eq["equity"].iloc[0]
-        eq_attuale = df_eq["equity"].iloc[-1]
-        var_pct = ((eq_attuale - eq_iniziale) / eq_iniziale) * 100 if eq_iniziale > 0 else 0
-
-        col_eq1, col_eq2 = st.columns(2)
-        col_eq1.metric("Equity Attuale", f"${eq_attuale:,.2f}", f"{var_pct:+.2f}%")
-        col_eq2.metric("Rilevazioni Registrate", f"{len(df_eq)} cicli")
-
-        fig_eq = go.Figure()
-        fig_eq.add_trace(go.Scatter(
-            x=df_eq["ts"],
-            y=df_eq["equity"],
-            mode="lines+markers",
-            name="Equity ($)",
-            line=dict(color="#00CC96", width=2.5),
-            fill="tozeroy",
-            fillcolor="rgba(0, 204, 150, 0.12)"
-        ))
-        fig_eq.update_layout(
-            height=300,
-            margin=dict(l=10, r=10, t=20, b=20),
-            xaxis_title="Data / Ora (UTC)",
-            yaxis_title="Valore Portafoglio ($)",
-            hovermode="x unified"
-        )
-        st.plotly_chart(fig_eq, use_container_width=True)
-    else:
-        st.info("⏳ Raccolta dati in corso: il grafico dell'equity apparirà automaticamente dopo i primi 2 cicli del bot.")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Patrimonio Totale", f"${patrimonio_tot:,.2f}", f"{pnl_pct:+.2f}% (${pnl_netto:+,.2f})")
+    k2.metric("Liquidità Disponibile", f"${cap_disp:,.2f}")
+    k3.metric("Profitto Scalping BTC", f"${btc_prof:+,.2f}", f"{btc_cicli} cicli chiusi")
+    k4.metric("Commissioni / Volume", f"${comm_tot:,.2f}", f"Vol: ${vol_tot:,.0f}")
 
     st.divider()
-    st.subheader("⚡ Scalper BTC Live (Obiettivo 1.000 Operazioni a +0,10%)")
-    b1, b2, b3 = st.columns(3)
-    btc_comp = wallet.get("btc_trade_completati", 0)
-    btc_prof = wallet.get("btc_profitto_totale", 0.0)
-    btc_lotti = wallet.get("btc_lotti", [])
 
-    b1.metric("Operazioni BTC Completate", f"{btc_comp} / 1.000")
-    b2.metric("Profitto Cumulato BTC", f"${btc_prof:+,.2f}")
-    b3.metric("Lotti BTC Attivi", f"{len(btc_lotti)} / 8")
-
+    st.subheader("⚡ Scalper BTC (0.10% Take Profit)")
     if btc_lotti:
-        st.dataframe(pd.DataFrame(btc_lotti), use_container_width=True)
+        df_btc = pd.DataFrame(btc_lotti)
+        st.dataframe(df_btc, use_container_width=True, hide_index=True)
+    else:
+        st.info("Nessun lotto BTC aperto in questo momento.")
 
     st.divider()
-    st.subheader("🕯️ Monitoraggio Tempo Reale Coppie (Candele 15m)")
-    coppia_scelta = st.selectbox(
-        "Scegli coppia da osservare live:",
-        ["SOL/USDT vs NEAR/USDT", "BTC/USDT vs ETH/USDT", "AVAX/USDT vs DOT/USDT", "LINK/USDT vs UNI/USDT", "ARB/USDT vs OP/USDT"]
-    )
-    sa_sel, sb_sel = coppia_scelta.split(" vs ")
+
+    st.subheader("📊 Grafico Spread Live (Kraken 15m)")
+    col_s1, col_s2 = st.columns(2)
+    sym_a_live = col_s1.selectbox("Asset A", ["SOL/USDT", "BTC/USDT", "ETH/USDT", "AVAX/USDT", "LINK/USDT", "ADA/USDT"], index=0)
+    sym_b_live = col_s2.selectbox("Asset B", ["NEAR/USDT", "ETH/USDT", "SOL/USDT", "DOT/USDT", "ATOM/USDT", "XRP/USDT"], index=0)
+
+    @st.cache_data(ttl=120)
+    def carica_candele_coppia(sa, sb):
+        ex = ccxt.kraken({"enableRateLimit": True})
+        markets = ex.load_markets()
+        sa_ok = sa if sa in markets else sa.replace("/USDT", "/USD")
+        sb_ok = sb if sb in markets else sb.replace("/USDT", "/USD")
+        ra = ex.fetch_ohlcv(sa_ok, timeframe="15m", limit=60)
+        rb = ex.fetch_ohlcv(sb_ok, timeframe="15m", limit=60)
+        dfa = pd.DataFrame(ra, columns=["ts", "o", "h", "l", "c", "v"])
+        dfb = pd.DataFrame(rb, columns=["ts", "o", "h", "l", "c", "v"])
+        dfa["time"] = pd.to_datetime(dfa["ts"], unit="ms")
+        return dfa, dfb
 
     try:
-        @st.cache_data(ttl=120)
-        def carica_candele_coppia(sa, sb):
-            ex = ccxt.kraken({"enableRateLimit": True})
-            markets = ex.load_markets()
-            sa_ok = sa if sa in markets else sa.replace("/USDT", "/USD")
-            sb_ok = sb if sb in markets else sb.replace("/USDT", "/USD")
-            ra = ex.fetch_ohlcv(sa_ok, timeframe="15m", limit=60)
-            rb = ex.fetch_ohlcv(sb_ok, timeframe="15m", limit=60)
-            dfa = pd.DataFrame(ra, columns=["ts", "o", "h", "l", "c", "v"])
-            dfb = pd.DataFrame(rb, columns=["ts", "o", "h", "l", "c", "v"])
-            dfa["time"] = pd.to_datetime(dfa["ts"], unit="ms")
-            return dfa, dfb
+        dfa, dfb = carica_candele_coppia(sym_a_live, sym_b_live)
+        pa = dfa["c"].iloc[-1]
+        pb = dfb["c"].iloc[-1]
 
-        dfa, dfb = carica_candele_coppia(sa_sel, sb_sel)
-        spread_o = (dfa["o"] / dfa["o"].iloc[0]) - (dfb["o"] / dfb["o"].iloc[0])
-        spread_h = (dfa["h"] / dfa["h"].iloc[0]) - (dfb["l"] / dfb["l"].iloc[0])
-        spread_l = (dfa["l"] / dfa["l"].iloc[0]) - (dfb["h"] / dfb["h"].iloc[0])
-        spread_c = (dfa["c"] / dfa["c"].iloc[0]) - (dfb["c"] / dfb["c"].iloc[0])
+        na = (dfa["c"] - dfa["c"].mean()) / (dfa["c"].std() + 1e-9)
+        nb = (dfb["c"] - dfb["c"].mean()) / (dfb["c"].std() + 1e-9)
+        spread = na - nb
+        z_live = (spread.iloc[-1] - spread.mean()) / (spread.std() + 1e-9)
+        _, p_val, _ = coint(dfa["c"], dfb["c"])
 
-        z_live = ((spread_c - spread_c.rolling(24).mean()) / spread_c.rolling(24).std()).iloc[-1]
-        _, p_live, _ = coint(dfa["c"], dfb["c"])
+        na_o = (dfa["o"] - dfa["c"].mean()) / (dfa["c"].std() + 1e-9)
+        nb_o = (dfb["o"] - dfb["c"].mean()) / (dfb["c"].std() + 1e-9)
+        sp_o = na_o - nb_o
+
+        na_h = (dfa["h"] - dfa["c"].mean()) / (dfa["c"].std() + 1e-9)
+        nb_l = (dfb["l"] - dfb["c"].mean()) / (dfb["c"].std() + 1e-9)
+        sp_h = np.maximum(np.maximum(sp_o, spread), na_h - nb_l)
+
+        na_l = (dfa["l"] - dfa["c"].mean()) / (dfa["c"].std() + 1e-9)
+        nb_h = (dfb["h"] - dfb["c"].mean()) / (dfb["c"].std() + 1e-9)
+        sp_l = np.minimum(np.minimum(sp_o, spread), na_l - nb_h)
 
         m1, m2, m3 = st.columns(3)
-        m1.metric(f"Prezzo {sa_sel}", f"${dfa['c'].iloc[-1]:,.4f}")
-        m2.metric(f"Prezzo {sb_sel}", f"${dfb['c'].iloc[-1]:,.4f}")
-        m3.metric("Z-Score Live", f"{z_live:+.2f}", f"p-val: {p_live:.3f}")
+        m1.metric(f"Prezzo {sym_a_live}", f"${pa:,.4f}")
+        m2.metric(f"Prezzo {sym_b_live}", f"${pb:,.4f}")
+        m3.metric("Z-Score Live", f"{z_live:+.2f}", f"p-val: {p_val:.3f}")
 
-        fig_candle = go.Figure(data=[go.Candlestick(
+        fig_sp = go.Figure(data=[go.Candlestick(
             x=dfa["time"],
-            open=(spread_o - spread_c.mean()) / spread_c.std(),
-            high=(spread_h - spread_c.mean()) / spread_c.std(),
-            low=(spread_l - spread_c.mean()) / spread_c.std(),
-            close=(spread_c - spread_c.mean()) / spread_c.std(),
-            name="Z-Score Candele"
+            open=sp_o,
+            high=sp_h,
+            low=sp_l,
+            close=spread,
+            increasing_line_color="#00CC96",
+            decreasing_line_color="#EF553B"
         )])
-        fig_candle.update_layout(
-            title=f"Andamento a Candele dello Spread: {coppia_scelta}",
+        fig_sp.update_layout(
+            title=f"Andamento a Candele dello Spread: {sym_a_live} vs {sym_b_live}",
             xaxis_rangeslider_visible=False,
-            height=380
+            height=360,
+            margin=dict(l=10, r=10, t=40, b=20)
         )
-        st.plotly_chart(fig_candle, use_container_width=True)
+        st.plotly_chart(fig_sp, use_container_width=True)
     except Exception as e:
-        st.info(f"Caricamento candele in corso... ({e})")
+        st.warning(f"Caricamento grafico temporaneamente non disponibile: {e}")
 
-    col_pos1, col_pos2 = st.columns(2)
-    with col_pos1:
+    st.divider()
+
+    c_pos, c_ord = st.columns(2)
+    with c_pos:
         st.subheader("🟢 Posizioni Aperte")
-        if wallet.get("posizioni_aperte"):
-            st.dataframe(pd.DataFrame(wallet["posizioni_aperte"]), use_container_width=True)
+        if pos_aperte:
+            st.dataframe(pd.DataFrame(pos_aperte), use_container_width=True, hide_index=True)
         else:
             st.caption("Nessuna posizione aperta al momento.")
 
-    with col_pos2:
+    with c_ord:
         st.subheader("⏳ Ordini Limite in Attesa")
-        if wallet.get("ordini_limite"):
-            st.dataframe(pd.DataFrame(wallet["ordini_limite"]), use_container_width=True)
+        if ordini_lim:
+            st.dataframe(pd.DataFrame(ordini_lim), use_container_width=True, hide_index=True)
         else:
             st.caption("Nessun ordine limite in coda.")
 
     st.subheader("📜 Storico Operazioni Chiuse")
-    if wallet.get("storico_trade"):
-        st.dataframe(pd.DataFrame(wallet["storico_trade"]), use_container_width=True)
+    if storico:
+        st.dataframe(pd.DataFrame(storico), use_container_width=True, hide_index=True)
     else:
         st.caption("Nessuna operazione ancora chiusa.")
 
-st.subheader("📜 Ultimi Log del Bot")
-for riga in [r for r in wallet.get("log", []) if "bybit" not in r.lower()]:
-    st.text(riga)
+    st.subheader("📝 Ultimi Log del Bot")
+    log_puliti = [r for r in wallet.get("log", []) if "bybit" not in r.lower()]
+    if log_puliti:
+        for riga in log_puliti:
+            st.text(riga)
+    else:
+        st.caption("Nessun log registrato.")
 
+# ==========================================
+# TAB 2: BACKTEST MANUALE COPPIE
+# ==========================================
 with tab2:
     st.subheader("🧪 Backtest Storico su Singola Coppia")
-    col_b1, col_b2, col_b3 = st.columns(3)
-    asset_1 = col_b1.text_input("Asset A (es. GC=F, EURUSD=X)", "GC=F")
-    asset_2 = col_b2.text_input("Asset B (es. SI=F, GBPUSD=X)", "SI=F")
-    soglia_z_bt = col_b3.slider("Soglia ingresso Z-Score", 1.5, 3.0, 2.0, 0.1)
+    cb1, cb2, cb3 = st.columns(3)
+    bt_a = cb1.text_input("Asset A (es. GC=F, EURUSD=X)", value="GC=F")
+    bt_b = cb2.text_input("Asset B (es. SI=F, GBPUSD=X)", value="SI=F")
+    bt_z = cb3.slider("Soglia ingresso Z-Score", 1.0, 3.5, 2.0, 0.1)
 
     if st.button("Avvia Backtest"):
-        df1 = yf.download(asset_1, period="60d", interval="1h", progress=False)["Close"]
-        df2 = yf.download(asset_2, period="60d", interval="1h", progress=False)["Close"]
-        if isinstance(df1, pd.DataFrame):
-            df1 = df1.iloc[:, 0]
-        if isinstance(df2, pd.DataFrame):
-            df2 = df2.iloc[:, 0]
-        df_unito = pd.concat([df1, df2], axis=1).dropna()
-        df_unito.columns = ["A", "B"]
+        try:
+            df_bt = yf.download([bt_a, bt_b], period="6mo", interval="1h", progress=False)["Close"].dropna()
+            if len(df_bt) < 50:
+                st.error("Dati insufficienti per calcolare il backtest.")
+            else:
+                s1 = df_bt[bt_a]
+                s2 = df_bt[bt_b]
+                _, pval_bt, _ = coint(s1, s2)
+                n1 = (s1 - s1.rolling(48).mean()) / (s1.rolling(48).std() + 1e-9)
+                n2 = (s2 - s2.rolling(48).mean()) / (s2.rolling(48).std() + 1e-9)
+                sp_bt = n1 - n2
+                z_bt = (sp_bt - sp_bt.rolling(48).mean()) / (sp_bt.rolling(48).std() + 1e-9)
 
-        if len(df_unito) > 50:
-            _, p_val, _ = coint(df_unito["A"], df_unito["B"])
-            spread = (df_unito["A"] / df_unito["A"].iloc[0]) - (df_unito["B"] / df_unito["B"].iloc[0])
-            z = (spread - spread.rolling(48).mean()) / spread.rolling(48).std()
+                trades = []
+                in_pos = 0
+                entry_sp = 0.0
+                for i in range(48, len(z_bt)):
+                    zv = z_bt.iloc[i]
+                    sv = sp_bt.iloc[i]
+                    if in_pos == 0:
+                        if zv > bt_z:
+                            in_pos = -1
+                            entry_sp = sv
+                        elif zv < -bt_z:
+                            in_pos = 1
+                            entry_sp = sv
+                    elif in_pos == 1 and zv >= -0.2:
+                        trades.append(sv - entry_sp)
+                        in_pos = 0
+                    elif in_pos == -1 and zv <= 0.2:
+                        trades.append(entry_sp - sv)
+                        in_pos = 0
 
-            st.metric("P-Value Cointegrazione (Engle-Granger)", f"{p_val:.4f}", "Cointegrata" if p_val < 0.05 else "Non Cointegrata")
-            fig_bt = go.Figure()
-            fig_bt.add_trace(go.Scatter(x=z.index, y=z, name="Z-Score"))
-            fig_bt.add_hline(y=soglia_z_bt, line_dash="dash", line_color="red")
-            fig_bt.add_hline(y=-soglia_z_bt, line_dash="dash", line_color="green")
-            fig_bt.add_hline(y=0, line_color="gray")
-            st.plotly_chart(fig_bt, use_container_width=True)
-        else:
-            st.error("Dati insufficienti per i ticker inseriti.")
+                win_rate = (sum(1 for t in trades if t > 0) / len(trades) * 100) if trades else 0
+                bm1, bm2, bm3 = st.columns(3)
+                bm1.metric("P-Value Cointegrazione", f"{pval_bt:.4f}", "Cointegrata" if pval_bt < 0.05 else "Non cointegrata")
+                bm2.metric("Trade Simulati (6 mesi)", f"{len(trades)}")
+                bm3.metric("Win Rate", f"{win_rate:.1f}%")
 
+                fig_bt = go.Figure()
+                fig_bt.add_trace(go.Scatter(x=z_bt.index, y=z_bt, name="Z-Score", line=dict(color="#636EFA")))
+                fig_bt.add_hline(y=bt_z, line_dash="dash", line_color="red")
+                fig_bt.add_hline(y=-bt_z, line_dash="dash", line_color="green")
+                fig_bt.update_layout(height=340, margin=dict(l=10, r=10, t=20, b=20))
+                st.plotly_chart(fig_bt, use_container_width=True)
+        except Exception as e:
+            st.error(f"Errore nel backtest: {e}")
+
+# ==========================================
+# TAB 3: STATISTICHE CALCIO 2-1 + FIBONACCI
+# ==========================================
 with tab3:
-    st.subheader("⚽ Analisi Risultato Esatto 2-1 + Sequenza di Fibonacci")
-    st.markdown("Monitoraggio statistico della frequenza del **2-1 / 1-2** su 6 campionati europei con calcolo della progressione di **Fibonacci** sui ritardi.")
-
+    st.subheader("⚽ Analisi Risultato Esatto 2-1 & Progressione Fibonacci")
     campionati = {
-        "Serie A (2026/27)": "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/it.1.json",
-        "Serie B (2026/27)": "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/it.2.json",
-        "Premier League (2026/27)": "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/en.1.json",
-        "La Liga (2026/27)": "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/es.1.json",
-        "Bundesliga (2026/27)": "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/de.1.json",
-        "Ligue 1 (2026/27)": "https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/fr.1.json",
+        "Serie A (Italia)": "https://www.football-data.co.uk/mmz4281/2526/I1.csv",
+        "Serie B (Italia)": "https://www.football-data.co.uk/mmz4281/2526/I2.csv",
+        "Premier League (Inghilterra)": "https://www.football-data.co.uk/mmz4281/2526/E0.csv",
+        "La Liga (Spagna)": "https://www.football-data.co.uk/mmz4281/2526/SP1.csv",
+        "Bundesliga (Germania)": "https://www.football-data.co.uk/mmz4281/2526/D1.csv",
+        "Ligue 1 (Francia)": "https://www.football-data.co.uk/mmz4281/2526/F1.csv"
     }
+    lega_scelta = st.selectbox("Seleziona Campionato", list(campionati.keys()))
 
-    camp_sel = st.selectbox("Seleziona Campionato", list(campionati.keys()))
+    @st.cache_data(ttl=3600)
+    def carica_dati_calcio(url):
+        df = pd.read_csv(url)
+        df = df.dropna(subset=["HomeTeam", "AwayTeam", "FTHG", "FTAG"])
+        return df
+
     try:
-        r = requests.get(campionati[camp_sel], timeout=10)
-        matches = r.json().get("matches", [])
-        giocate = [m for m in matches if m.get("score", {}).get("ft")]
+        df_c = carica_dati_calcio(campionati[lega_scelta])
+        squadre = sorted(list(set(df_c["HomeTeam"]).union(set(df_c["AwayTeam"]))))
+        righe_stat = []
+        fib_seq = [1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144]
 
-        if giocate:
-            tot = len(giocate)
-            n_21 = sum(1 for m in giocate if m["score"]["ft"] == [2, 1])
-            n_12 = sum(1 for m in giocate if m["score"]["ft"] == [1, 2])
-            pct = ((n_21 + n_12) / tot) * 100
-
-            k1, k2, k3 = st.columns(3)
-            k1.metric("Partite Giocate", tot)
-            k2.metric("Esiti 2-1 / 1-2", f"{n_21 + n_12} ({n_21} casa | {n_12} trasf.)")
-            k3.metric("Frequenza %", f"{pct:.2f}%")
-
-            squadre = {}
-            for m in giocate:
-                t1, t2 = m["team1"], m["team2"]
-                s = m["score"]["ft"]
-                for t in (t1, t2):
-                    squadre.setdefault(t, {"Giocate": 0, "Tot_2_1": 0, "Ritardo_Attuale": 0})
-                squadre[t1]["Giocate"] += 1
-                squadre[t2]["Giocate"] += 1
-                if s in ([2, 1], [1, 2]):
-                    squadre[t1]["Tot_2_1"] += 1
-                    squadre[t2]["Tot_2_1"] += 1
-                    squadre[t1]["Ritardo_Attuale"] = 0
-                    squadre[t2]["Ritardo_Attuale"] = 0
+        for sq in squadre:
+            m_sq = df_c[(df_c["HomeTeam"] == sq) | (df_c["AwayTeam"] == sq)].copy()
+            tot_g = len(m_sq)
+            ritardo = 0
+            count_21 = 0
+            for _, row in m_sq.iterrows():
+                is_21 = (row["FTHG"] == 2 and row["FTAG"] == 1) or (row["FTHG"] == 1 and row["FTAG"] == 2)
+                if is_21:
+                    count_21 += 1
+                    ritardo = 0
                 else:
-                    squadre[t1]["Ritardo_Attuale"] += 1
-                    squadre[t2]["Ritardo_Attuale"] += 1
+                    ritardo += 1
+            freq_pct = (count_21 / tot_g * 100) if tot_g > 0 else 0
+            idx_val = round((ritardo / (tot_g / max(count_21, 1))), 2) if tot_g > 0 else 0
+            step_fib = fib_seq[min(ritardo, len(fib_seq) - 1)]
+            righe_stat.append({
+                "Squadra": sq,
+                "Partite": tot_g,
+                "Esiti 2-1": count_21,
+                "Freq %": round(freq_pct, 1),
+                "Ritardo Attuale": ritardo,
+                "Indice Urgenza": idx_val,
+                "Unità Fibonacci": step_fib
+            })
 
-            righe_sq = []
-            fib = [1, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
-            for sq, val in squadre.items():
-                freq = (val["Tot_2_1"] / val["Giocate"]) * 100 if val["Giocate"] > 0 else 0
-                step_fib = fib[min(val["Ritardo_Attuale"], len(fib) - 1)]
-                righe_sq.append({
-                    "Squadra": sq,
-                    "Giocate": val["Giocate"],
-                    "Esiti 2-1/1-2": val["Tot_2_1"],
-                    "Frequenza %": round(freq, 1),
-                    "Ritardo Attuale": val["Ritardo_Attuale"],
-                    "Moltiplicatore Fibonacci": f"{step_fib}x"
-                })
-
-            df_sq = pd.DataFrame(righe_sq).sort_values(by=["Ritardo Attuale", "Frequenza %"], ascending=False)
-            st.dataframe(df_sq, use_container_width=True)
-        else:
-            st.info("Nessuna partita ancora registrata per questa stagione nel feed selezionato.")
+        df_stat = pd.DataFrame(righe_stat).sort_values(by="Indice Urgenza", ascending=False)
+        st.dataframe(df_stat, use_container_width=True, hide_index=True)
     except Exception as e:
-        st.warning(f"Impossibile recuperare i dati live del campionato: {e}")
+        st.warning(f"Dati campionato momentaneamente non raggiungibili: {e}")
