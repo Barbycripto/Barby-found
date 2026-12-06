@@ -5,6 +5,10 @@
   "posizioni_aperte": [],
   "storico_chiusi": [],
   "log": [
+    "[06/12 01:08] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
+    "[06/12 01:08] \u26bd Alert Calcio inviato: Frosinone (16.89x)",
+    "[06/12 01:08] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[06/12 01:08] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
     "[06/12 00:33] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
     "[06/12 00:33] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
     "[06/12 00:33] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
@@ -15,10 +19,11 @@
     "[05/12 23:35] Scansione 80 coppie (32 Crypto + 32 Forex + 16 Comm): 3 cointegrate, nessun Z > 1.75",
     "[05/12 22:45] Scansione 8 coppie (15m) completata: nessun Z-Score > 1.75"
   ],
-  "ultimo_aggiornamento": "2026-12-06 00:33 UTC",
+  "ultimo_aggiornamento": "2026-12-06 01:08 UTC",
   "volume_scambiato_usd": 0.0,
   "btc_scalp_lotti": [],
   "btc_scalp_completate": 0,
   "btc_scalp_pnl": 0.0,
-  "ultimo_alert_calcio": "2026-12-06"
+  "ultimo_alert_calcio": "2026-12-06",
+  "ultimo_alert_calcio_data": "2026-12-06"
 }
