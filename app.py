@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import datetime
 import ccxt
 import numpy as np
 import pandas as pd
@@ -14,7 +15,7 @@ st.title("📈 BarbyFound Quant & Auto-Bot Lab")
 tab1, tab2, tab3 = st.tabs([
     "🤖 Portafoglio Bot Live",
     "📊 Laboratorio & Backtest",
-    "⚽ Analisi Storica 2-1 & Fibonacci (2021-2026/27)",
+    "⚽ Analisi Storica 2-1 & Fibonacci",
 ])
 
 with tab1:
@@ -39,9 +40,10 @@ with tab1:
         logs = wallet.get("log", [])
         ultimo_agg = wallet.get("ultimo_aggiornamento", "N/D")
         vol_tot = wallet.get("volume_scambiato_usd", 0.0)
-        btc_ops = wallet.get("btc_scalp_completate", 0)
-        btc_pnl = wallet.get("btc_scalp_pnl", 0.0)
-        btc_lotti = wallet.get("btc_scalp_lotti", [])
+
+        btc_ops = wallet.get("btc_scalp_completate", wallet.get("btc_ops_completate", 0))
+        btc_pnl = wallet.get("btc_scalp_pnl", wallet.get("btc_pnl_totale", 0.0))
+        btc_lotti = wallet.get("btc_scalp_lotti", wallet.get("btc_lotti_aperti", []))
 
         valore_aperte = sum(p.get("valore_usd", 0) * 2 for p in aperte) + sum(
             l.get("valore_usd", 0) for l in btc_lotti
@@ -50,7 +52,7 @@ with tab1:
         var_pct = ((patrimonio_tot / cap_init) - 1) * 100
 
         if vol_tot >= 5_000_000:
-            livello_vip, comm_att = "Istituzionale ECN", "0,0025%"
+            livello_vip, comm_att = "Istituzionale", "0,0025%"
         elif vol_tot >= 1_000_000:
             livello_vip, comm_att = "VIP 3", "0,010%"
         elif vol_tot >= 250_000:
@@ -78,17 +80,21 @@ with tab1:
         if btc_lotti:
             st.dataframe(pd.DataFrame(btc_lotti), use_container_width=True, hide_index=True)
 
-        if aperte:
-            st.subheader("📌 Posizioni Pairs Trading Aperte")
-            st.dataframe(pd.DataFrame(aperte), use_container_width=True, hide_index=True)
-
-        if pendenti:
-            st.subheader("⏳ Ordini Limite Pendenti")
-            st.dataframe(pd.DataFrame(pendenti), use_container_width=True, hide_index=True)
-
-        if chiusi:
-            with st.expander("📜 Storico Operazioni Chiuse", expanded=False):
-                st.dataframe(pd.DataFrame(chiusi[:30]), use_container_width=True, hide_index=True)
+        if aperte or pendenti:
+            st.markdown("---")
+            col_op1, col_op2 = st.columns(2)
+            with col_op1:
+                st.subheader(f"📌 Posizioni Pairs Aperte ({len(aperte)})")
+                if aperte:
+                    st.dataframe(pd.DataFrame(aperte)[["mercato", "coppia", "direzione", "valore_usd", "z_ingresso"]], use_container_width=True, hide_index=True)
+                else:
+                    st.info("Nessuna posizione pairs aperta.")
+            with col_op2:
+                st.subheader(f"⏳ Ordini Limite Pendenti ({len(pendenti)})")
+                if pendenti:
+                    st.dataframe(pd.DataFrame(pendenti)[["mercato", "coppia", "direzione", "z_ingresso"]], use_container_width=True, hide_index=True)
+                else:
+                    st.info("Nessun ordine limite in attesa.")
 
         st.markdown("---")
         st.subheader("🕯️ Monitoraggio Tempo Reale Coppie (Candele 15m)")
@@ -163,6 +169,11 @@ with tab1:
         except Exception as e:
             st.info(f"Caricamento candele in corso... ({e})")
 
+        if chiusi:
+            st.markdown("---")
+            st.subheader("📜 Ultimi Trade Chiusi")
+            st.dataframe(pd.DataFrame(chiusi[:20]), use_container_width=True, hide_index=True)
+
         st.markdown("---")
         st.subheader("📝 Ultimi Log del Bot")
         for riga in logs[:15]:
@@ -197,6 +208,50 @@ with tab2:
             norm_b = (df_bt[ticker2] / df_bt[ticker2].iloc[0]) * 100
             spread = norm_a - norm_b
             z_s = (spread - spread.rolling(finestra).mean()) / spread.rolling(finestra).std()
+
+            pos = 0
+            entry_a, entry_b = 0.0, 0.0
+            equity = capitale
+            equity_curve = []
+            trades_bt = 0
+
+            for i in range(len(df_bt)):
+                z_val = z_s.iloc[i]
+                pa = float(df_bt[ticker1].iloc[i])
+                pb = float(df_bt[ticker2].iloc[i])
+                if pd.notna(z_val):
+                    if pos == 0:
+                        if z_val > soglia_ingresso:
+                            pos = -1
+                            entry_a, entry_b = pa, pb
+                        elif z_val < -soglia_ingresso:
+                            pos = 1
+                            entry_a, entry_b = pa, pb
+                    elif pos == -1 and z_val <= soglia_uscita:
+                        ret = ((entry_a - pa) / entry_a + (pb - entry_b) / entry_b) * 0.5
+                        equity *= (1 + ret)
+                        pos = 0
+                        trades_bt += 1
+                    elif pos == 1 and z_val >= -soglia_uscita:
+                        ret = ((pa - entry_a) / entry_a + (entry_b - pb) / entry_b) * 0.5
+                        equity *= (1 + ret)
+                        pos = 0
+                        trades_bt += 1
+                equity_curve.append(equity)
+
+            eq_series = pd.Series(equity_curve)
+            roll_max = eq_series.cummax()
+            drawdown = ((eq_series - roll_max) / roll_max).min() * 100
+            rets = eq_series.pct_change().dropna()
+            sharpe = (rets.mean() / rets.std() * np.sqrt(252)) if len(rets) > 1 and rets.std() > 0 else 0.0
+            rend_tot = ((equity / capitale) - 1) * 100
+
+            b1, b2, b3, b4 = st.columns(4)
+            b1.metric("Rendimento Netto", f"{rend_tot:+.2f}%", f"${equity:,.2f}")
+            b2.metric("Max Drawdown", f"{drawdown:.2f}%")
+            b3.metric("Sharpe Ratio", f"{sharpe:.2f}")
+            b4.metric("Operazioni Chiuse", f"{trades_bt}")
+
             fig_z = go.Figure()
             fig_z.add_trace(go.Scatter(x=df_bt.index, y=z_s, mode="lines", name="Z-Score"))
             fig_z.add_hline(y=soglia_ingresso, line_dash="dash", line_color="red")
@@ -207,22 +262,32 @@ with tab2:
         st.error(f"Errore backtest: {e}")
 
 with tab3:
-    st.subheader("⚽ Monitoraggio Storico 6 Stagioni (2021–2026/27): Risultato Esatto 2-1")
-    st.caption("Analisi statistica su dati reali Football-Data.co.uk inclusa la stagione 2026/2027 con individuazione automatica della squadra esatta.")
+    col_t3_1, col_t3_2 = st.columns([3, 1])
+    with col_t3_1:
+        st.subheader("⚽ Monitoraggio Storico 6 Stagioni (2021–2026/27): Risultato Esatto 2-1")
+    with col_t3_2:
+        if st.button("🔄 Aggiorna Dati Calcio Oggi"):
+            st.cache_data.clear()
+            st.rerun()
+
+    st.caption(
+        "Analisi statistica su dati reali Football-Data.co.uk + feed giornaliero Open-Matchday 2026/27 "
+        "aggiornato ad oggi con individuazione automatica della squadra esatta."
+    )
 
     campionati = {
-        "Serie A (Italia)": "I1",
-        "Premier League (Inghilterra)": "E0",
-        "La Liga (Spagna)": "SP1",
-        "Bundesliga (Germania)": "D1",
-        "Ligue 1 (Francia)": "F1",
+        "Serie A (Italia)": ("I1", "serie-a"),
+        "Premier League (Inghilterra)": ("E0", "premier-league"),
+        "La Liga (Spagna)": ("SP1", "la-liga"),
+        "Bundesliga (Germania)": ("D1", "bundesliga"),
+        "Ligue 1 (Francia)": ("F1", "ligue-1"),
     }
     stagioni = ["2627", "2526", "2425", "2324", "2223", "2122"]
 
     col_f1, col_f2 = st.columns(2)
     with col_f1:
         camp_scelto = st.selectbox("Campionato", list(campionati.keys()), index=0)
-        codice_camp = campionati[camp_scelto]
+        codice_camp, slug_open = campionati[camp_scelto]
     with col_f2:
         tipo_risultato = st.selectbox(
             "Risultato Esatto Cercato",
@@ -230,30 +295,83 @@ with tab3:
             index=0,
         )
 
-    @st.cache_data(ttl=21600)
-    def scarica_dati_calcio(codice):
+    def stima_quota_2_1(r, in_casa, solo_vittoria):
+        qh = r.get("B365H", r.get("AvgH", np.nan))
+        qa = r.get("B365A", r.get("AvgA", np.nan))
+        if pd.isna(qh) or pd.isna(qa):
+            return 8.5
+        q_team = float(qh) if in_casa else float(qa)
+        q_opp = float(qa) if in_casa else float(qh)
+        q_21 = round(np.clip(5.2 * (q_team ** 0.58), 6.0, 22.0), 2)
+        if solo_vittoria:
+            return q_21
+        q_12 = round(np.clip(5.2 * (q_opp ** 0.58), 6.0, 22.0), 2)
+        return round(1.0 / ((1.0 / q_21) + (1.0 / q_12)), 2)
+
+    @st.cache_data(ttl=1800)
+    def scarica_dati_calcio(codice, slug):
         frames = []
         for stg in stagioni:
             url = f"https://www.football-data.co.uk/mmz4281/{stg}/{codice}.csv"
             try:
                 d = pd.read_csv(url, encoding="latin1")
                 if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d.columns):
-                    d = d[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
+                    cols_keep = ["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]
+                    for c_opt in ["B365H", "B365D", "B365A", "AvgH", "AvgD", "AvgA"]:
+                        if c_opt in d.columns:
+                            cols_keep.append(c_opt)
+                    d = d[cols_keep].dropna(subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"])
                     d["Stagione"] = f"20{stg[:2]}/{stg[2:]}"
                     frames.append(d)
             except Exception:
                 continue
+
+        # Integrazione risultati più recenti 2026/27 dal feed giornaliero Open-Matchday
+        url_daily = f"https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/2026-2027/{slug}/results.csv"
+        try:
+            d_live = pd.read_csv(url_daily)
+            col_map = {}
+            for c in d_live.columns:
+                cl = c.lower()
+                if cl in ["date", "match_date"]:
+                    col_map[c] = "Date"
+                elif cl in ["hometeam", "home_team", "home"]:
+                    col_map[c] = "HomeTeam"
+                elif cl in ["awayteam", "away_team", "away"]:
+                    col_map[c] = "AwayTeam"
+                elif cl in ["fthg", "home_goals", "home_score"]:
+                    col_map[c] = "FTHG"
+                elif cl in ["ftag", "away_goals", "away_score"]:
+                    col_map[c] = "FTAG"
+            d_live = d_live.rename(columns=col_map)
+            if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d_live.columns):
+                d_live = d_live[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
+                d_live["Stagione"] = "2026/27"
+                frames.append(d_live)
+        except Exception:
+            pass
+
         if not frames:
             return pd.DataFrame()
         tot = pd.concat(frames, ignore_index=True)
-        tot["Data_dt"] = pd.to_datetime(tot["Date"], dayfirst=True, errors="coerce")
+        tot["Data_dt"] = pd.to_datetime(tot["Date"], dayfirst=True, format="mixed", errors="coerce")
+        tot = tot.dropna(subset=["Data_dt"])
+        tot["Date"] = tot["Data_dt"].dt.strftime("%d/%m/%Y")
+        tot = tot.drop_duplicates(subset=["Date", "HomeTeam", "AwayTeam"], keep="first")
         return tot.sort_values("Data_dt").reset_index(drop=True)
 
-    df_calcio = scarica_dati_calcio(codice_camp)
+    df_calcio = scarica_dati_calcio(codice_camp, slug_open)
 
     if df_calcio.empty:
         st.warning("Impossibile scaricare i dati storici al momento. Riprova tra poco.")
     else:
+        ultima_partita_dt = df_calcio["Data_dt"].max().strftime("%d/%m/%Y")
+        ultima_riga = df_calcio.iloc[-1]
+        st.info(
+            f"📅 Archivio aggiornato al **{ultima_partita_dt}** "
+            f"(Ultimo match in database: **{ultima_riga['HomeTeam']} {int(ultima_riga['FTHG'])}-{int(ultima_riga['FTAG'])} {ultima_riga['AwayTeam']}**)"
+        )
+
         squadre_attuali = sorted(df_calcio[df_calcio["Stagione"] == "2026/27"]["HomeTeam"].unique().tolist())
         if not squadre_attuali:
             squadre_attuali = sorted(df_calcio["HomeTeam"].unique().tolist())
@@ -275,7 +393,8 @@ with tab3:
                 in_casa = r["HomeTeam"] == sq
                 vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
                 qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
-                trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
+                solo_vitt = tipo_risultato.startswith("2-1 (Vittoria")
+                trovato = vince_2_1 if solo_vitt else qualsiasi_2_1
 
                 if trovato:
                     ritardi_storici.append(ritardo)
@@ -284,6 +403,7 @@ with tab3:
                         "Stagione": r["Stagione"],
                         "Partita": f"{r['HomeTeam']} - {r['AwayTeam']}",
                         "Risultato": f"{hg}-{ag}",
+                        "Quota 2-1 Reale": stima_quota_2_1(r, in_casa, solo_vitt),
                         "Partite attese prima": ritardo,
                     })
                     ritardo = 0
@@ -331,11 +451,13 @@ with tab3:
         partite_sq, uscite_sq, rit_max_sq = dettagli_squadre[sq_focus]
 
         with st.expander("🧮 Simulatore Matematico Fibonacci su Dati Reali (2021–2026/27)", expanded=True):
-            cf1, cf2 = st.columns(2)
+            cf1, cf2, cf3 = st.columns(3)
             with cf1:
                 puntata_base = st.number_input("Unità Base Fibonacci (€)", 1.0, 50.0, 2.0, 1.0)
             with cf2:
-                quota_media = st.number_input("Quota Media 2-1", 5.0, 15.0, 8.5, 0.5)
+                usa_quote_reali = st.checkbox("Usa Quote Reali Bookmaker (CSV)", value=True)
+            with cf3:
+                quota_media = st.number_input("Quota Fallback / Fissa 2-1", 5.0, 15.0, 8.5, 0.5)
 
             fib = [1, 1]
             for _ in range(45):
@@ -346,13 +468,14 @@ with tab3:
             esposizione_corrente = 0.0
             passo_max = 0
             saldo_sim = 0.0
+            solo_vitt = tipo_risultato.startswith("2-1 (Vittoria")
 
             for _, r in partite_sq.iterrows():
                 hg, ag = int(r["FTHG"]), int(r["FTAG"])
                 in_casa = r["HomeTeam"] == sq_focus
                 vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
                 qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
-                trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
+                trovato = vince_2_1 if solo_vitt else qualsiasi_2_1
 
                 puntata = fib[min(passo, len(fib) - 1)] * puntata_base
                 esposizione_corrente += puntata
@@ -362,7 +485,10 @@ with tab3:
                     passo_max = passo + 1
 
                 if trovato:
-                    vincita_netta = (puntata * quota_media) - esposizione_corrente
+                    q_eff = stima_quota_2_1(r, in_casa, solo_vitt) if usa_quote_reali else quota_media
+                    if pd.isna(q_eff):
+                        q_eff = quota_media
+                    vincita_netta = (puntata * q_eff) - esposizione_corrente
                     saldo_sim += vincita_netta
                     esposizione_corrente = 0.0
                     passo = max(0, passo - 2)
