@@ -20,27 +20,7 @@
       "mercato": "crypto",
       "direzione": "LONG_SPREAD",
       "z_entry": -1.58,
-      "z_attuale": -1.58,
-      "allocazione": 600.0
-    },
-    {
-      "data_apertura": "2026-12-06 15:14",
-      "asset_a": "SOL/USD",
-      "asset_b": "AVAX/USD",
-      "mercato": "crypto",
-      "direzione": "SHORT_SPREAD",
-      "z_entry": 1.28,
-      "z_attuale": 1.28,
-      "allocazione": 600.0
-    },
-    {
-      "data_apertura": "2026-12-06 15:14",
-      "asset_a": "AVAX/USD",
-      "asset_b": "DOT/USD",
-      "mercato": "crypto",
-      "direzione": "LONG_SPREAD",
-      "z_entry": -2.16,
-      "z_attuale": -2.16,
+      "z_attuale": -1.42,
       "allocazione": 600.0
     },
     {
@@ -72,9 +52,57 @@
       "z_entry": 1.85,
       "z_attuale": 1.85,
       "allocazione": 600.0
+    },
+    {
+      "data_apertura": "2026-12-06 15:57",
+      "asset_a": "SOL/USD",
+      "asset_b": "NEAR/USD",
+      "mercato": "crypto",
+      "direzione": "SHORT_SPREAD",
+      "z_entry": 1.38,
+      "z_attuale": 1.38,
+      "allocazione": 600.0
+    },
+    {
+      "data_apertura": "2026-12-06 15:57",
+      "asset_a": "LTC/USD",
+      "asset_b": "BCH/USD",
+      "mercato": "crypto",
+      "direzione": "LONG_SPREAD",
+      "z_entry": -1.62,
+      "z_attuale": -1.62,
+      "allocazione": 600.0
+    },
+    {
+      "data_apertura": "2026-12-06 15:57",
+      "asset_a": "ATOM/USD",
+      "asset_b": "DOT/USD",
+      "mercato": "crypto",
+      "direzione": "SHORT_SPREAD",
+      "z_entry": 1.32,
+      "z_attuale": 1.32,
+      "allocazione": 600.0
     }
   ],
   "storico_chiusi": [
+    {
+      "data": "2026-12-06 15:57",
+      "strategia": "Pairs (Take Profit Mean-Reversion)",
+      "asset": "AVAX/USD / DOT/USD",
+      "prezzo_in": -2.16,
+      "prezzo_out": 2.94,
+      "fee_usd": 2.4,
+      "utile_netto": 89.46
+    },
+    {
+      "data": "2026-12-06 15:57",
+      "strategia": "Pairs (Take Profit Mean-Reversion)",
+      "asset": "SOL/USD / AVAX/USD",
+      "prezzo_in": 1.28,
+      "prezzo_out": -0.29,
+      "fee_usd": 2.4,
+      "utile_netto": 25.87
+    },
     {
       "data": "2026-12-06 15:14",
       "strategia": "BTC Multi-Lotto (-1.5% Grid)",
@@ -86,6 +114,11 @@
     }
   ],
   "log": [
+    "[2026-12-06 15:58:26 UTC] APERTO PAIR ATOM/USD/DOT/USD [SHORT_SPREAD] @ Z=+1.32 ($600)",
+    "[2026-12-06 15:58:24 UTC] APERTO PAIR LTC/USD/BCH/USD [LONG_SPREAD] @ Z=-1.62 ($600)",
+    "[2026-12-06 15:58:12 UTC] APERTO PAIR SOL/USD/NEAR/USD [SHORT_SPREAD] @ Z=+1.38 ($600)",
+    "[2026-12-06 15:58:05 UTC] CHIUSO PAIR AVAX/USD/DOT/USD (Take Profit Mean-Reversion) | Z: -2.16->+2.94 | Fee: $2.40 | Net: +89.46$",
+    "[2026-12-06 15:58:02 UTC] CHIUSO PAIR SOL/USD/AVAX/USD (Take Profit Mean-Reversion) | Z: +1.28->-0.29 | Fee: $2.40 | Net: +25.87$",
     "[2026-12-06 15:15:20 UTC] APERTO PAIR PG/CL [SHORT_SPREAD] @ Z=+1.85 ($600)",
     "[2026-12-06 15:15:19 UTC] APERTO PAIR HD/LOW [LONG_SPREAD] @ Z=-1.57 ($600)",
     "[2026-12-06 15:15:17 UTC] APERTO PAIR USDCAD=X/USDCHF=X [LONG_SPREAD] @ Z=-2.51 ($600)",
@@ -132,8 +165,8 @@
   "btc_scalp_pnl": 0.0,
   "ultimo_alert_calcio": "2026-12-06",
   "ultimo_alert_calcio_data": "2026-12-06",
-  "capitale_disponibile": 4400.0,
-  "profit_vault": 134.46,
+  "capitale_disponibile": 3800.0,
+  "profit_vault": 249.79,
   "volume_totale_30g": 1000.0,
   "fee_totali_pagate": 1.0,
   "ordini_limite_attivi": [],
@@ -158,11 +191,15 @@
     {
       "data": "2026-12-06 15:14",
       "patrimonio": 10134.46
+    },
+    {
+      "data": "2026-12-06 15:57",
+      "patrimonio": 10249.79
     }
   ],
   "profitto_btc": 134.46,
-  "commissioni_totali": 4.27,
-  "volume_totale": 5736.73,
+  "commissioni_totali": 9.07,
+  "volume_totale": 8736.73,
   "data_avvio": "2026-12-06",
   "ordini_limite": []
 }
