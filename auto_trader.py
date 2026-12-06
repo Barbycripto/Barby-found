@@ -4,63 +4,45 @@ from datetime import datetime
 import ccxt
 import numpy as np
 import pandas as pd
-import statsmodels.api as sm
-from statsmodels.tsa.stattools import coint
 import yfinance as yf
 
 WALLET_FILE = "paper_wallet.json"
-CAPITALE_INIZIALE = 10000.0
-FEE_RATE = 0.001  # 0.10% fee per lato
-
-MAX_LOTTI_BTC = 5
-SIZE_LOTTO_BTC = 1000.0
-DELTA_TARGET_BTC = 1000.0
-PCT_TARGET_BTC = 0.009
-
-SOGLIA_Z_IN = 1.15
-SOGLIA_Z_OUT = 0.15
-STOP_LOSS_Z = 3.20
-MAX_POSIZIONI_PAIRS = 8
-SIZE_POSIZIONE_PAIRS = 625.0
 
 COPPIE_CRYPTO = [
-    ("BTC/USD", "ETH/USD", "BTC/ETH"),
-    ("ETH/USD", "SOL/USD", "ETH/SOL"),
-    ("SOL/USD", "AVAX/USD", "SOL/AVAX"),
-    ("SOL/USD", "NEAR/USD", "SOL/NEAR"),
-    ("AVAX/USD", "DOT/USD", "AVAX/DOT"),
-    ("LINK/USD", "DOT/USD", "LINK/DOT"),
-    ("LINK/USD", "UNI/USD", "LINK/UNI"),
-    ("ADA/USD", "XRP/USD", "ADA/XRP"),
-    ("ADA/USD", "ALGO/USD", "ADA/ALGO"),
-    ("ATOM/USD", "DOT/USD", "ATOM/DOT"),
-    ("LTC/USD", "BCH/USD", "LTC/BCH"),
-    ("FIL/USD", "ICP/USD", "FIL/ICP"),
-    ("AAVE/USD", "UNI/USD", "AAVE/UNI"),
-    ("MATIC/USD", "OP/USD", "MATIC/OP"),
-    ("ARB/USD", "OP/USD", "ARB/OP"),
-    ("APT/USD", "SUI/USD", "APT/SUI"),
+    ("BTC/USD", "ETH/USD"),
+    ("ETH/USD", "SOL/USD"),
+    ("SOL/USD", "AVAX/USD"),
+    ("SOL/USD", "NEAR/USD"),
+    ("AVAX/USD", "DOT/USD"),
+    ("LINK/USD", "DOT/USD"),
+    ("LINK/USD", "UNI/USD"),
+    ("ADA/USD", "XRP/USD"),
+    ("LTC/USD", "BCH/USD"),
+    ("ATOM/USD", "DOT/USD"),
 ]
 
-COPPIE_TRADIZIONALI = [
-    ("EURUSD=X", "GBPUSD=X", "EUR/GBP"),
-    ("AUDUSD=X", "NZDUSD=X", "AUD/NZD"),
-    ("USDCAD=X", "USDCHF=X", "CAD/CHF"),
-    ("KO", "PEP", "KO/PEP"),
-    ("XOM", "CVX", "XOM/CVX"),
-    ("V", "MA", "V/MA"),
-    ("JPM", "BAC", "JPM/BAC"),
-    ("HD", "LOW", "HD/LOW"),
-    ("PG", "CL", "PG/CL"),
-    ("CL=F", "BZ=F", "WTI/BRENT"),
-    ("GC=F", "SI=F", "GOLD/SILVER"),
+COPPIE_YAHOO = [
+    ("EURUSD=X", "GBPUSD=X"),
+    ("AUDUSD=X", "NZDUSD=X"),
+    ("USDCAD=X", "USDCHF=X"),
+    ("KO", "PEP"),
+    ("XOM", "CVX"),
+    ("V", "MA"),
+    ("JPM", "BAC"),
+    ("HD", "LOW"),
+    ("PG", "CL"),
+    ("CL=F", "BZ=F"),
+    ("GC=F", "SI=F"),
 ]
 
+FEE_RATE_KRAKEN = 0.0020  # 0.20% realistico per eseguito (taker fee)
+STEP_DISCESA_BTC = 0.015  # 1.5% di distanza minima tra un lotto BTC e il successivo
 
-def get_default_wallet():
-    return {
-        "capitale_iniziale": CAPITALE_INIZIALE,
-        "capitale_disponibile": CAPITALE_INIZIALE,
+
+def carica_wallet():
+    default_w = {
+        "capitale_iniziale": 10000.0,
+        "capitale_disponibile": 10000.0,
         "profit_vault": 0.0,
         "profitto_btc": 0.0,
         "commissioni_totali": 0.0,
@@ -74,404 +56,311 @@ def get_default_wallet():
         "storico_equity": [],
         "log": [],
     }
-
-
-def normalizza_lotto_btc(lotto, idx=1):
-    if not isinstance(lotto, dict):
-        return None
-    prezzo_in = float(
-        lotto.get("prezzo_acquisto")
-        or lotto.get("prezzo_ingresso")
-        or lotto.get("prezzo")
-        or lotto.get("entry_price")
-        or 0.0
-    )
-    if prezzo_in <= 0:
-        return None
-    costo = float(lotto.get("costo_usd") or lotto.get("allocazione") or lotto.get("importo") or SIZE_LOTTO_BTC)
-    qty = float(lotto.get("qty_btc") or lotto.get("qty") or (costo / prezzo_in))
-    target = float(
-        lotto.get("target")
-        or lotto.get("target_vendita")
-        or lotto.get("take_profit")
-        or max(prezzo_in + DELTA_TARGET_BTC, prezzo_in * (1.0 + PCT_TARGET_BTC))
-    )
-    return {
-        "id": lotto.get("id", f"BTC-{idx}"),
-        "data_acquisto": lotto.get("data_acquisto") or lotto.get("data_apertura") or datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
-        "prezzo_acquisto": round(prezzo_in, 2),
-        "qty_btc": round(qty, 8),
-        "costo_usd": round(costo, 2),
-        "target_vendita": round(target, 2),
-    }
-
-
-def normalizza_posizione_pairs(pos, idx=1):
-    if not isinstance(pos, dict):
-        return None
-    sa = pos.get("asset_a") or pos.get("simbolo_a") or ""
-    sb = pos.get("asset_b") or pos.get("simbolo_b") or ""
-    if not sa or not sb:
-        return None
-    alloc = float(pos.get("allocazione") or pos.get("costo_usd") or SIZE_POSIZIONE_PAIRS)
-    return {
-        "id": pos.get("id", f"PAIR-{idx}"),
-        "coppia": pos.get("coppia", f"{sa}/{sb}"),
-        "asset_a": sa,
-        "asset_b": sb,
-        "mercato": pos.get("mercato", "crypto"),
-        "direzione": pos.get("direzione", "LONG_SPREAD"),
-        "allocazione": round(alloc, 2),
-        "z_ingresso": round(float(pos.get("z_ingresso") or pos.get("z_entry") or 1.15), 3),
-        "hedge": float(pos.get("hedge") or 1.0),
-        "spread_ingresso": float(pos.get("spread_ingresso") or 0.0),
-        "data_apertura": pos.get("data_apertura") or datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
-    }
-
-
-def carica_wallet():
-    w = get_default_wallet()
-    if os.path.exists(WALLET_FILE):
-        try:
-            with open(WALLET_FILE, "r", encoding="utf-8") as f:
-                raw = json.load(f)
-            if isinstance(raw, dict):
-                for k in w:
-                    if k in raw:
-                        w[k] = raw[k]
-        except Exception:
-            pass
-
-    lotti_puliti = []
-    for i, l in enumerate(w.get("btc_lotti", []), 1):
-        nl = normalizza_lotto_btc(l, i)
-        if nl is not None:
-            lotti_puliti.append(nl)
-    w["btc_lotti"] = lotti_puliti
-
-    pos_pulite = []
-    for i, p in enumerate(w.get("posizioni_aperte", []), 1):
-        np_item = normalizza_posizione_pairs(p, i)
-        if np_item is not None:
-            pos_pulite.append(np_item)
-    w["posizioni_aperte"] = pos_pulite
-
-    return w
-
-
-def salva_wallet(w):
-    with open(WALLET_FILE, "w", encoding="utf-8") as f:
-        json.dump(w, f, indent=2, ensure_ascii=False)
-
-
-def aggiungi_log(w, msg):
-    ts = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
-    riga = f"[{ts}] {msg}"
-    w.setdefault("log", []).insert(0, riga)
-    w["log"] = w["log"][:150]
-
-
-def ottieni_prezzo_btc(exchange):
+    if not os.path.exists(WALLET_FILE):
+        return default_w
     try:
-        ticker = exchange.fetch_ticker("BTC/USD")
-        p = ticker.get("last") or ticker.get("close")
-        if p and float(p) > 0:
-            return float(p)
+        with open(WALLET_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        for k, v in default_w.items():
+            if k not in data:
+                data[k] = v
+        return data
     except Exception:
-        pass
+        return default_w
+
+
+def salva_wallet(wallet):
+    wallet["log"] = wallet.get("log", [])[-60:]
+    wallet["storico_chiusi"] = wallet.get("storico_chiusi", [])[-100:]
+    with open(WALLET_FILE, "w", encoding="utf-8") as f:
+        json.dump(wallet, f, indent=2, ensure_ascii=False)
+
+
+def log_evento(wallet, msg):
+    ts = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
+    wallet.setdefault("log", []).insert(0, f"[{ts}] {msg}")
+
+
+def get_prezzo_btc_live(exchange):
+    for sym in ["BTC/USD", "BTC/USDT"]:
+        try:
+            t = exchange.fetch_ticker(sym)
+            last = float(t.get("last") or t.get("close") or 0)
+            if last > 0:
+                return last
+        except Exception:
+            continue
     try:
         df = yf.download("BTC-USD", period="5d", interval="15m", progress=False)
         if df is not None and not df.empty:
             c = df["Close"].iloc[:, 0] if isinstance(df["Close"], pd.DataFrame) else df["Close"]
-            return float(c.dropna().iloc[-1])
+            val = float(c.dropna().iloc[-1])
+            if val > 0:
+                return val
     except Exception:
         pass
-    return None
+    return 0.0
 
 
-def analizza_coppia_crypto(exchange, sa, sb, finestra=25):
+def calcola_zscore_crypto(exchange, sym_a, sym_b, finestra=25):
     try:
-        sa_k = sa.replace("/USDT", "/USD")
-        sb_k = sb.replace("/USDT", "/USD")
-        oa = exchange.fetch_ohlcv(sa_k, timeframe="15m", limit=80)
-        ob = exchange.fetch_ohlcv(sb_k, timeframe="15m", limit=80)
-        if not oa or not ob or len(oa) < 40 or len(ob) < 40:
+        sa = sym_a.replace("/USDT", "/USD")
+        sb = sym_b.replace("/USDT", "/USD")
+        oa = exchange.fetch_ohlcv(sa, timeframe="15m", limit=60)
+        ob = exchange.fetch_ohlcv(sb, timeframe="15m", limit=60)
+        if not oa or not ob or len(oa) < finestra + 5 or len(ob) < finestra + 5:
             return None
-        s1 = pd.Series([float(x[4]) for x in oa])
-        s2 = pd.Series([float(x[4]) for x in ob])
-        n = min(len(s1), len(s2))
-        s1, s2 = s1.iloc[-n:].reset_index(drop=True), s2.iloc[-n:].reset_index(drop=True)
-        _, pval, _ = coint(s1.values, s2.values)
-        model = sm.OLS(s1.values, sm.add_constant(s2.values)).fit()
-        hedge = float(model.params[1])
-        spread = s1 - hedge * s2
-        mean = spread.rolling(finestra).mean()
-        std = spread.rolling(finestra).std().replace(0, np.nan)
-        z_series = (spread - mean) / std
-        z_now = float(z_series.dropna().iloc[-1])
-        return {
-            "z": z_now,
-            "hedge": hedge,
-            "spread": float(spread.iloc[-1]),
-            "pval": float(pval),
-            "pa": float(s1.iloc[-1]),
-            "pb": float(s2.iloc[-1]),
-        }
+        p1 = pd.Series([float(x[4]) for x in oa])
+        p2 = pd.Series([float(x[4]) for x in ob])
+        n = min(len(p1), len(p2))
+        p1, p2 = p1.iloc[-n:].reset_index(drop=True), p2.iloc[-n:].reset_index(drop=True)
+        hedge = float(p1.mean() / p2.mean()) if p2.mean() != 0 else 1.0
+        spread = p1 - hedge * p2
+        std = float(spread.rolling(finestra).std().iloc[-1])
+        if std <= 0 or np.isnan(std):
+            return None
+        mean = float(spread.rolling(finestra).mean().iloc[-1])
+        z = float((spread.iloc[-1] - mean) / std)
+        return {"z": z, "pa": float(p1.iloc[-1]), "pb": float(p2.iloc[-1]), "hedge": hedge}
     except Exception:
         return None
 
 
-def analizza_coppia_yahoo(sa, sb, finestra=25):
+def calcola_zscore_yahoo(sym_a, sym_b, finestra=25):
     try:
-        dfa = yf.download(sa, period="6mo", interval="1d", progress=False)
-        dfb = yf.download(sb, period="6mo", interval="1d", progress=False)
+        dfa = yf.download(sym_a, period="3mo", interval="1d", progress=False)
+        dfb = yf.download(sym_b, period="3mo", interval="1d", progress=False)
         if dfa is None or dfb is None or dfa.empty or dfb.empty:
             return None
         ca = dfa["Close"].iloc[:, 0] if isinstance(dfa["Close"], pd.DataFrame) else dfa["Close"]
         cb = dfb["Close"].iloc[:, 0] if isinstance(dfb["Close"], pd.DataFrame) else dfb["Close"]
         df = pd.DataFrame({"a": ca, "b": cb}).dropna()
-        if len(df) < finestra + 15:
+        if len(df) < finestra + 5:
             return None
-        _, pval, _ = coint(df["a"].values, df["b"].values)
-        model = sm.OLS(df["a"].values, sm.add_constant(df["b"].values)).fit()
-        hedge = float(model.params[1])
+        hedge = float(df["a"].mean() / df["b"].mean()) if df["b"].mean() != 0 else 1.0
         spread = df["a"] - hedge * df["b"]
-        mean = spread.rolling(finestra).mean()
-        std = spread.rolling(finestra).std().replace(0, np.nan)
-        z_series = (spread - mean) / std
-        z_now = float(z_series.dropna().iloc[-1])
-        return {
-            "z": z_now,
-            "hedge": hedge,
-            "spread": float(spread.iloc[-1]),
-            "pval": float(pval),
-            "pa": float(df["a"].iloc[-1]),
-            "pb": float(df["b"].iloc[-1]),
-        }
+        std = float(spread.rolling(finestra).std().iloc[-1])
+        if std <= 0 or np.isnan(std):
+            return None
+        mean = float(spread.rolling(finestra).mean().iloc[-1])
+        z = float((spread.iloc[-1] - mean) / std)
+        return {"z": z, "pa": float(df["a"].iloc[-1]), "pb": float(df["b"].iloc[-1]), "hedge": hedge}
     except Exception:
         return None
 
 
 def esegui_ciclo():
-    w = carica_wallet()
+    wallet = carica_wallet()
     exchange = ccxt.kraken({"enableRateLimit": True})
+    now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M")
 
-    # 1. GESTIONE BTC MULTI-LOTTO (VENDITA TARGET + RIACQUISTO IMMEDIATO)
-    prezzo_btc = ottieni_prezzo_btc(exchange)
+    # 1. GESTIONE BTC MULTI-LOTTO SCAGLIONATO (-1.5% TRA LOTTI) + FEE REALI 0.20%
+    prezzo_btc = get_prezzo_btc_live(exchange)
     if prezzo_btc and prezzo_btc > 0:
-        lotti_rimasti = []
-        vendite_btc = 0
+        lotti_attivi = []
+        lotti_esistenti = wallet.get("btc_lotti", [])
+        for idx, raw_lotto in enumerate(lotti_esistenti):
+            p_acq = float(raw_lotto.get("prezzo_acquisto") or raw_lotto.get("entry_price") or prezzo_btc)
+            costo = float(raw_lotto.get("costo_usd") or raw_lotto.get("allocazione") or 1000.0)
+            qty = float(raw_lotto.get("qty_btc") or (costo / p_acq if p_acq > 0 else 0.0))
+            # Target netto che copre sia +0.9% di guadagno sia lo 0.40% di commissioni A/R
+            target_calc = round(max(p_acq + 1000.0, p_acq * 1.013), 2)
+            target = float(raw_lotto.get("target_vendita") or raw_lotto.get("target") or target_calc)
 
-        for idx_l, lotto in enumerate(w.get("btc_lotti", []), 1):
-            p_acq = float(lotto.get("prezzo_acquisto", prezzo_btc))
-            qty = float(lotto.get("qty_btc", 0.0))
-            costo = float(lotto.get("costo_usd", SIZE_LOTTO_BTC))
-            target = float(lotto.get("target_vendita") or max(p_acq + DELTA_TARGET_BTC, p_acq * (1.0 + PCT_TARGET_BTC)))
+            lotto = {
+                "id": raw_lotto.get("id", f"BTC-{idx+1}"),
+                "data_acquisto": raw_lotto.get("data_acquisto", now_str),
+                "prezzo_acquisto": round(p_acq, 2),
+                "qty_btc": round(qty, 6),
+                "costo_usd": round(costo, 2),
+                "target_vendita": round(target, 2),
+            }
 
-            if prezzo_btc >= target and qty > 0:
-                ricavo_lordo = qty * prezzo_btc
-                fee_out = ricavo_lordo * FEE_RATE
-                ricavo_netto = ricavo_lordo - fee_out
-                utile_netto = ricavo_netto - costo
+            if prezzo_btc >= lotto["target_vendita"]:
+                ricavo_lordo = lotto["qty_btc"] * prezzo_btc
+                fee_sell = round(ricavo_lordo * FEE_RATE_KRAKEN, 2)
+                ricavo_netto = ricavo_lordo - fee_sell
+                utile_netto = round(ricavo_netto - lotto["costo_usd"], 2)
 
-                w["commissioni_totali"] = round(float(w.get("commissioni_totali", 0.0)) + fee_out, 4)
-                w["volume_totale"] = round(float(w.get("volume_totale", 0.0)) + ricavo_lordo, 2)
+                wallet["commissioni_totali"] = round(float(wallet.get("commissioni_totali", 0.0)) + fee_sell, 2)
+                wallet["volume_totale"] = round(float(wallet.get("volume_totale", 0.0)) + ricavo_lordo, 2)
 
                 if utile_netto > 0:
-                    w["profit_vault"] = round(float(w.get("profit_vault", 0.0)) + utile_netto, 4)
-                    w["profitto_btc"] = round(float(w.get("profitto_btc", 0.0)) + utile_netto, 4)
-                    w["capitale_disponibile"] = round(float(w.get("capitale_disponibile", 0.0)) + costo, 4)
+                    wallet["capitale_disponibile"] = round(float(wallet.get("capitale_disponibile", 0.0)) + lotto["costo_usd"], 2)
+                    wallet["profit_vault"] = round(float(wallet.get("profit_vault", 0.0)) + utile_netto, 2)
+                    wallet["profitto_btc"] = round(float(wallet.get("profitto_btc", 0.0)) + utile_netto, 2)
                 else:
-                    w["capitale_disponibile"] = round(float(w.get("capitale_disponibile", 0.0)) + ricavo_netto, 4)
+                    wallet["capitale_disponibile"] = round(float(wallet.get("capitale_disponibile", 0.0)) + ricavo_netto, 2)
 
-                w.setdefault("storico_chiusi", []).insert(
+                wallet.setdefault("storico_chiusi", []).insert(
                     0,
                     {
-                        "data_chiusura": datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
-                        "strumento": f"BTC/USD ({lotto.get('id', f'BTC-{idx_l}')})",
-                        "tipo": "BTC Multi-Lotto TP",
-                        "prezzo_in": round(p_acq, 2),
+                        "data": now_str,
+                        "strategia": "BTC Multi-Lotto (-1.5% Grid)",
+                        "asset": "BTC/USD",
+                        "prezzo_in": lotto["prezzo_acquisto"],
                         "prezzo_out": round(prezzo_btc, 2),
-                        "utile_netto_usd": round(utile_netto, 2),
-                        "destinazione": "Cassaforte Profitti" if utile_netto > 0 else "Capitale",
+                        "fee_usd": fee_sell,
+                        "utile_netto": utile_netto,
                     },
                 )
-                w["storico_chiusi"] = w["storico_chiusi"][:100]
-                aggiungi_log(
-                    w,
-                    f"SELL TP {lotto.get('id', 'BTC')} @ ${prezzo_btc:,.2f} (in ${p_acq:,.2f}) -> Utile +${utile_netto:,.2f} in Cassaforte",
-                )
-                vendite_btc += 1
+                log_evento(wallet, f"VENDUTO {lotto['id']} @ ${prezzo_btc:,.2f} | Fee: ${fee_sell:.2f} | Utile netto in Cassaforte: +${utile_netto:.2f}")
             else:
-                lotto["target_vendita"] = round(target, 2)
-                lotti_rimasti.append(lotto)
+                lotti_attivi.append(lotto)
 
-        w["btc_lotti"] = lotti_rimasti
+        wallet["btc_lotti"] = lotti_attivi
 
-        # Riacquisto immediato se ci sono slot liberi (< MAX_LOTTI_BTC)
-        while len(w["btc_lotti"]) < MAX_LOTTI_BTC and float(w.get("capitale_disponibile", 0.0)) >= SIZE_LOTTO_BTC:
-            fee_in = SIZE_LOTTO_BTC * FEE_RATE
-            netto_investito = SIZE_LOTTO_BTC - fee_in
-            qty_acq = netto_investito / prezzo_btc
-            target_nuovo = max(prezzo_btc + DELTA_TARGET_BTC, prezzo_btc * (1.0 + PCT_TARGET_BTC))
-            lotto_id = f"BTC-{datetime.utcnow().strftime('%H%M%S')}-{len(w['btc_lotti']) + 1}"
+        # Acquisto scaglionato: max 5 lotti da $1.000, nuovo lotto solo se vuoto oppure prezzo sceso almeno del -1.5% rispetto al lotto piu' basso
+        max_lotti = 5
+        size_lotto = 1000.0
+        while len(wallet["btc_lotti"]) < max_lotti and float(wallet.get("capitale_disponibile", 0.0)) >= (size_lotto + 5.0):
+            if wallet["btc_lotti"]:
+                prezzo_min_attivo = min(l["prezzo_acquisto"] for l in wallet["btc_lotti"])
+                soglia_prossimo_ingresso = prezzo_min_attivo * (1.0 - STEP_DISCESA_BTC)
+                if prezzo_btc > soglia_prossimo_ingresso:
+                    break
 
-            w["capitale_disponibile"] = round(float(w["capitale_disponibile"]) - SIZE_LOTTO_BTC, 4)
-            w["commissioni_totali"] = round(float(w.get("commissioni_totali", 0.0)) + fee_in, 4)
-            w["volume_totale"] = round(float(w.get("volume_totale", 0.0)) + SIZE_LOTTO_BTC, 2)
+            fee_buy = round(size_lotto * FEE_RATE_KRAKEN, 2)
+            qty_netta = (size_lotto - fee_buy) / prezzo_btc
+            target_v = round(max(prezzo_btc + 1000.0, prezzo_btc * 1.013), 2)
+            nuovo_id = f"BTC-{datetime.utcnow().strftime('%H%M%S')}-{len(wallet['btc_lotti']) + 1}"
 
-            w["btc_lotti"].append(
+            wallet["capitale_disponibile"] = round(float(wallet["capitale_disponibile"]) - size_lotto, 2)
+            wallet["commissioni_totali"] = round(float(wallet.get("commissioni_totali", 0.0)) + fee_buy, 2)
+            wallet["volume_totale"] = round(float(wallet.get("volume_totale", 0.0)) + size_lotto, 2)
+            wallet["btc_lotti"].append(
                 {
-                    "id": lotto_id,
-                    "data_acquisto": datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
+                    "id": nuovo_id,
+                    "data_acquisto": now_str,
                     "prezzo_acquisto": round(prezzo_btc, 2),
-                    "qty_btc": round(qty_acq, 8),
-                    "costo_usd": round(SIZE_LOTTO_BTC, 2),
-                    "target_vendita": round(target_nuovo, 2),
+                    "qty_btc": round(qty_netta, 6),
+                    "costo_usd": size_lotto,
+                    "target_vendita": target_v,
                 }
             )
-            aggiungi_log(
-                w,
-                f"BUY {lotto_id}: ${SIZE_LOTTO_BTC:,.0f} BTC @ ${prezzo_btc:,.2f} (Target vendita: ${target_nuovo:,.2f})",
-            )
+            log_evento(wallet, f"ACQUISTATO {nuovo_id} ($1,000) @ ${prezzo_btc:,.2f} (Fee: ${fee_buy:.2f}) -> Target: ${target_v:,.2f}")
 
-    # 2. GESTIONE USCITE PAIRS TRADING APERTE
+    # 2. GESTIONE POSIZIONI PAIRS TRADING APERTE (Z-SCORE EXIT <= 0.15 O STOP-LOSS >= 3.20)
     nuove_aperte = []
-    coppie_gia_aperte = set()
+    for raw_pos in wallet.get("posizioni_aperte", []):
+        sa = raw_pos.get("asset_a", "BTC/USD")
+        sb = raw_pos.get("asset_b", "ETH/USD")
+        mkt = raw_pos.get("mercato", "crypto")
+        direzione = raw_pos.get("direzione", "LONG_SPREAD")
+        z_entry = float(raw_pos.get("z_entry", 1.2))
+        alloc = float(raw_pos.get("allocazione", 600.0))
 
-    for pos in w.get("posizioni_aperte", []):
-        sa = pos.get("asset_a", "")
-        sb = pos.get("asset_b", "")
-        mkt = pos.get("mercato", "crypto")
-        direz = pos.get("direzione", "LONG_SPREAD")
-        alloc = float(pos.get("allocazione", SIZE_POSIZIONE_PAIRS))
-        z_in = float(pos.get("z_ingresso", SOGLIA_Z_IN))
-
-        dati = analizza_coppia_crypto(exchange, sa, sb) if mkt == "crypto" else analizza_coppia_yahoo(sa, sb)
+        dati = calcola_zscore_crypto(exchange, sa, sb) if mkt == "crypto" else calcola_zscore_yahoo(sa, sb)
         if dati is None:
-            nuove_aperte.append(pos)
-            coppie_gia_aperte.add((sa, sb))
-            continue
-
-        z_curr = float(dati["z"])
-        chiudi = False
-        motivo = ""
-
-        if direz == "LONG_SPREAD":
-            if z_curr >= -SOGLIA_Z_OUT:
-                chiudi, motivo = True, "Take Profit Mean-Reversion"
-            elif z_curr <= -STOP_LOSS_Z:
-                chiudi, motivo = True, "Stop-Loss Protezione"
-        else:
-            if z_curr <= SOGLIA_Z_OUT:
-                chiudi, motivo = True, "Take Profit Mean-Reversion"
-            elif z_curr >= STOP_LOSS_Z:
-                chiudi, motivo = True, "Stop-Loss Protezione"
-
-        if chiudi:
-            delta_z = (z_curr - z_in) if direz == "LONG_SPREAD" else (z_in - z_curr)
-            pnl_lordo = alloc * 0.018 * delta_z
-            fee_out = alloc * FEE_RATE
-            utile_netto = pnl_lordo - fee_out
-
-            w["commissioni_totali"] = round(float(w.get("commissioni_totali", 0.0)) + fee_out, 4)
-            w["volume_totale"] = round(float(w.get("volume_totale", 0.0)) + alloc, 2)
-
-            if utile_netto > 0:
-                w["profit_vault"] = round(float(w.get("profit_vault", 0.0)) + utile_netto, 4)
-                w["capitale_disponibile"] = round(float(w.get("capitale_disponibile", 0.0)) + alloc, 4)
-            else:
-                w["capitale_disponibile"] = round(max(0.0, float(w.get("capitale_disponibile", 0.0)) + alloc + utile_netto), 4)
-
-            w.setdefault("storico_chiusi", []).insert(
-                0,
-                {
-                    "data_chiusura": datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
-                    "strumento": f"{sa} / {sb}",
-                    "tipo": f"Pairs {motivo}",
-                    "prezzo_in": round(z_in, 2),
-                    "prezzo_out": round(z_curr, 2),
-                    "utile_netto_usd": round(utile_netto, 2),
-                    "destinazione": "Cassaforte Profitti" if utile_netto > 0 else "Capitale",
-                },
-            )
-            w["storico_chiusi"] = w["storico_chiusi"][:100]
-            aggiungi_log(
-                w,
-                f"CLOSE PAIRS {sa}/{sb} ({motivo}): Z {z_in:+.2f} -> {z_curr:+.2f} | Utile: {utile_netto:+.2f}$",
-            )
-        else:
-            pos["z_attuale"] = round(z_curr, 2)
-            nuove_aperte.append(pos)
-            coppie_gia_aperte.add((sa, sb))
-
-    w["posizioni_aperte"] = nuove_aperte
-
-    # 3. APERTURA NUOVE POSIZIONI PAIRS TRADING (|Z| >= 1.15)
-    lista_scan = []
-    for c in w.get("coppie_custom", []):
-        lista_scan.append((c["asset_a"], c["asset_b"], c.get("mercato", "crypto"), float(c.get("soglia", SOGLIA_Z_IN))))
-    for sa, sb, _ in COPPIE_CRYPTO:
-        lista_scan.append((sa, sb, "crypto", SOGLIA_Z_IN))
-    for sa, sb, _ in COPPIE_TRADIZIONALI:
-        lista_scan.append((sa, sb, "yahoo", SOGLIA_Z_IN))
-
-    for sa, sb, mkt, soglia in lista_scan:
-        if len(w["posizioni_aperte"]) >= MAX_POSIZIONI_PAIRS:
-            break
-        if float(w.get("capitale_disponibile", 0.0)) < SIZE_POSIZIONE_PAIRS:
-            break
-        if (sa, sb) in coppie_gia_aperte:
-            continue
-
-        dati = analizza_coppia_crypto(exchange, sa, sb) if mkt == "crypto" else analizza_coppia_yahoo(sa, sb)
-        if dati is None:
+            nuove_aperte.append(raw_pos)
             continue
 
         z_now = float(dati["z"])
-        if abs(z_now) >= soglia and abs(z_now) < STOP_LOSS_Z:
-            direz = "LONG_SPREAD" if z_now <= -soglia else "SHORT_SPREAD"
-            fee_in = SIZE_POSIZIONE_PAIRS * FEE_RATE
-            w["capitale_disponibile"] = round(float(w["capitale_disponibile"]) - SIZE_POSIZIONE_PAIRS, 4)
-            w["commissioni_totali"] = round(float(w.get("commissioni_totali", 0.0)) + fee_in, 4)
-            w["volume_totale"] = round(float(w.get("volume_totale", 0.0)) + SIZE_POSIZIONE_PAIRS, 2)
+        chiudi = False
+        motivo = ""
+        if direzione == "LONG_SPREAD" and z_now >= -0.15:
+            chiudi, motivo = True, "Take Profit Mean-Reversion"
+        elif direzione == "SHORT_SPREAD" and z_now <= 0.15:
+            chiudi, motivo = True, "Take Profit Mean-Reversion"
+        elif abs(z_now) >= 3.20:
+            chiudi, motivo = True, "Stop-Loss Protezione"
 
-            nuova_pos = {
-                "id": f"PAIR-{datetime.utcnow().strftime('%H%M%S')}-{len(w['posizioni_aperte']) + 1}",
-                "coppia": f"{sa} / {sb}",
-                "asset_a": sa,
-                "asset_b": sb,
-                "mercato": mkt,
-                "direzione": direz,
-                "allocazione": SIZE_POSIZIONE_PAIRS,
-                "z_ingresso": round(z_now, 2),
-                "z_attuale": round(z_now, 2),
-                "hedge": round(float(dati["hedge"]), 4),
-                "spread_ingresso": round(float(dati["spread"]), 6),
-                "data_apertura": datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
-            }
-            w["posizioni_aperte"].append(nuova_pos)
-            coppie_gia_aperte.add((sa, sb))
-            aggiungi_log(
-                w,
-                f"OPEN PAIRS {sa}/{sb} [{direz}] @ Z={z_now:+.2f} | Allocazione: ${SIZE_POSIZIONE_PAIRS:.0f}",
+        if chiudi:
+            delta_z = (z_now - z_entry) if direzione == "LONG_SPREAD" else (z_entry - z_now)
+            fee_tot = round(alloc * (FEE_RATE_KRAKEN * 2.0), 2)
+            pnl_lordo = alloc * 0.030 * delta_z
+            pnl_netto = round(pnl_lordo - fee_tot, 2)
+
+            wallet["commissioni_totali"] = round(float(wallet.get("commissioni_totali", 0.0)) + fee_tot, 2)
+            wallet["volume_totale"] = round(float(wallet.get("volume_totale", 0.0)) + alloc, 2)
+
+            if pnl_netto > 0:
+                wallet["capitale_disponibile"] = round(float(wallet.get("capitale_disponibile", 0.0)) + alloc, 2)
+                wallet["profit_vault"] = round(float(wallet.get("profit_vault", 0.0)) + pnl_netto, 2)
+            else:
+                wallet["capitale_disponibile"] = round(float(wallet.get("capitale_disponibile", 0.0)) + max(0.0, alloc + pnl_netto), 2)
+
+            wallet.setdefault("storico_chiusi", []).insert(
+                0,
+                {
+                    "data": now_str,
+                    "strategia": f"Pairs ({motivo})",
+                    "asset": f"{sa} / {sb}",
+                    "prezzo_in": round(z_entry, 2),
+                    "prezzo_out": round(z_now, 2),
+                    "fee_usd": fee_tot,
+                    "utile_netto": pnl_netto,
+                },
             )
+            log_evento(wallet, f"CHIUSO PAIR {sa}/{sb} ({motivo}) | Z: {z_entry:+.2f}->{z_now:+.2f} | Fee: ${fee_tot:.2f} | Net: {pnl_netto:+.2f}$")
+        else:
+            raw_pos["z_attuale"] = round(z_now, 2)
+            nuove_aperte.append(raw_pos)
 
-    # 4. REGISTRAZIONE SNAPSHOT EQUITY
-    val_btc = sum(float(l.get("costo_usd", 0.0)) for l in w.get("btc_lotti", []))
-    val_pairs = sum(float(p.get("allocazione", 0.0)) for p in w.get("posizioni_aperte", []))
-    eq_tot = round(float(w.get("capitale_disponibile", 0.0)) + float(w.get("profit_vault", 0.0)) + val_btc + val_pairs, 2)
-    w.setdefault("storico_equity", []).append(
-        {
-            "timestamp": datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
-            "equity": eq_tot,
-            "vault": round(float(w.get("profit_vault", 0.0)), 2),
-        }
-    )
-    w["storico_equity"] = w["storico_equity"][-500:]
+    wallet["posizioni_aperte"] = nuove_aperte
 
-    salva_wallet(w)
-    return w
+    # 3. APERTURA NUOVE POSIZIONI PAIRS TRADING (SOGLIA |Z| >= 1.15)
+    max_posizioni = 8
+    size_pair = 600.0
+    coppie_attive_set = {(p.get("asset_a"), p.get("asset_b")) for p in wallet["posizioni_aperte"]}
+
+    candidati = []
+    for sa, sb in COPPIE_CRYPTO:
+        candidati.append({"asset_a": sa, "asset_b": sb, "mercato": "crypto", "soglia": 1.15})
+    for sa, sb in COPPIE_YAHOO:
+        candidati.append({"asset_a": sa, "asset_b": sb, "mercato": "yahoo", "soglia": 1.15})
+    for c in wallet.get("coppie_custom", []):
+        candidati.append(
+            {
+                "asset_a": c.get("asset_a"),
+                "asset_b": c.get("asset_b"),
+                "mercato": c.get("mercato", "crypto"),
+                "soglia": float(c.get("soglia", 1.15)),
+            }
+        )
+
+    for cand in candidati:
+        if len(wallet["posizioni_aperte"]) >= max_posizioni:
+            break
+        if float(wallet.get("capitale_disponibile", 0.0)) < (size_pair + 5.0):
+            break
+        sa, sb, mkt, soglia = cand["asset_a"], cand["asset_b"], cand["mercato"], cand["soglia"]
+        if not sa or not sb or (sa, sb) in coppie_attive_set:
+            continue
+
+        dati = calcola_zscore_crypto(exchange, sa, sb) if mkt == "crypto" else calcola_zscore_yahoo(sa, sb)
+        if dati is None:
+            continue
+
+        z_val = float(dati["z"])
+        if abs(z_val) >= soglia and abs(z_val) < 3.0:
+            direzione = "LONG_SPREAD" if z_val <= -soglia else "SHORT_SPREAD"
+            wallet["capitale_disponibile"] = round(float(wallet["capitale_disponibile"]) - size_pair, 2)
+            wallet["volume_totale"] = round(float(wallet.get("volume_totale", 0.0)) + size_pair, 2)
+            wallet["posizioni_aperte"].append(
+                {
+                    "data_apertura": now_str,
+                    "asset_a": sa,
+                    "asset_b": sb,
+                    "mercato": mkt,
+                    "direzione": direzione,
+                    "z_entry": round(z_val, 2),
+                    "z_attuale": round(z_val, 2),
+                    "allocazione": size_pair,
+                }
+            )
+            coppie_attive_set.add((sa, sb))
+            log_evento(wallet, f"APERTO PAIR {sa}/{sb} [{direzione}] @ Z={z_val:+.2f} ($600)")
+
+    # 4. REGISTRAZIONE CURVA EQUITY
+    val_btc = sum(float(l.get("costo_usd", 0.0)) for l in wallet.get("btc_lotti", []))
+    val_pairs = sum(float(p.get("allocazione", 0.0)) for p in wallet.get("posizioni_aperte", []))
+    patrimonio = round(float(wallet.get("capitale_disponibile", 0.0)) + float(wallet.get("profit_vault", 0.0)) + val_btc + val_pairs, 2)
+    wallet.setdefault("storico_equity", []).append({"data": now_str, "patrimonio": patrimonio})
+    wallet["storico_equity"] = wallet["storico_equity"][-300:]
+
+    salva_wallet(wallet)
+    return wallet
 
 
 if __name__ == "__main__":
