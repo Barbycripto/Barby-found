@@ -5,13 +5,14 @@ import ccxt
 import yfinance as yf
 import pandas as pd
 import numpy as np
+import requests
 from statsmodels.tsa.stattools import coint
 
 WALLET_FILE = "paper_wallet.json"
 
-# ==========================================
-# CONFIGURAZIONE MULTI-MERCATO (80 COPPIE) + BTC SCALPER 1000
-# ==========================================
+TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+
 COPPIE_CRYPTO = [
     ("BTC/USDT", "ETH/USDT"), ("BTC/USDT", "SOL/USDT"), ("BTC/USDT", "AVAX/USDT"), ("BTC/USDT", "ADA/USDT"),
     ("ETH/USDT", "SOL/USDT"), ("ETH/USDT", "AVAX/USDT"), ("ETH/USDT", "DOT/USDT"), ("ETH/USDT", "ADA/USDT"),
@@ -48,13 +49,37 @@ RANGE_LIMITE = 0.0015
 ALLOCAZIONE_TRADE = 0.16
 MAX_POSIZIONI = 4
 VOLUME_MINIMO_CRYPTO = 5_000_000
+MAX_CICLI_PENDENTE = 4
 
-# Parametri Scalper BTC 1000 Operazioni (+0,10%)
 BTC_LOTTO_USD = 500.0
 BTC_MAX_LOTTI = 8
-BTC_TARGET_PCT = 0.0010   # +0,10% vendita
-BTC_STEP_CALO = 0.0010    # -0,10% acquisto su calo
+BTC_TARGET_PCT = 0.0010
+BTC_STEP_CALO = 0.0010
 BTC_OBIETTIVO_OPS = 1000
+
+CAMPIONATI_CALCIO = {
+    "Serie A": "I1",
+    "Premier League": "E0",
+    "La Liga": "SP1",
+    "Bundesliga": "D1",
+    "Ligue 1": "F1",
+}
+STAGIONI_CALCIO = ["2627", "2526", "2425", "2324", "2223", "2122"]
+SOGLIA_INDICE_RITARDO_ALERT = 1.80
+
+
+def invia_telegram(messaggio):
+    if not TELEGRAM_BOT_TOKEN or not TELEGRAM_CHAT_ID:
+        return
+    try:
+        url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+        requests.post(
+            url,
+            json={"chat_id": TELEGRAM_CHAT_ID, "text": messaggio, "parse_mode": "HTML"},
+            timeout=10,
+        )
+    except Exception:
+        pass
 
 
 def get_livello_vip(volume_totale):
@@ -71,31 +96,7 @@ def get_livello_vip(volume_totale):
 
 
 def carica_wallet():
-    if os.path.exists(WALLET_FILE):
-        try:
-            with open(WALLET_FILE, "r") as f:
-                w = json.load(f)
-                w.setdefault("capitale_iniziale", 10000.0)
-                w.setdefault("liquidita", 10000.0)
-                w.setdefault("volume_scambiato_usd", 0.0)
-                w.setdefault("ordini_pendenti", [])
-                w.setdefault("posizioni_aperte", [])
-                w.setdefault("storico_chiusi", [])
-                # Allineato ai nomi chiave della dashboard app.py
-                if "btc_lotti_aperti" in w and "btc_scalp_lotti" not in w:
-                    w["btc_scalp_lotti"] = w.pop("btc_lotti_aperti")
-                if "btc_ops_completate" in w and "btc_scalp_completate" not in w:
-                    w["btc_scalp_completate"] = w.pop("btc_ops_completate")
-                if "btc_pnl_totale" in w and "btc_scalp_pnl" not in w:
-                    w["btc_scalp_pnl"] = w.pop("btc_pnl_totale")
-                w.setdefault("btc_scalp_lotti", [])
-                w.setdefault("btc_scalp_completate", 0)
-                w.setdefault("btc_scalp_pnl", 0.0)
-                w.setdefault("log", [])
-                return w
-        except Exception:
-            pass
-    return {
+    default = {
         "capitale_iniziale": 10000.0,
         "liquidita": 10000.0,
         "volume_scambiato_usd": 0.0,
@@ -105,14 +106,31 @@ def carica_wallet():
         "btc_scalp_lotti": [],
         "btc_scalp_completate": 0,
         "btc_scalp_pnl": 0.0,
+        "ultimo_alert_calcio": {},
         "log": [],
-        "ultimo_aggiornamento": ""
+        "ultimo_aggiornamento": "",
     }
+    if os.path.exists(WALLET_FILE):
+        try:
+            with open(WALLET_FILE, "r", encoding="utf-8") as f:
+                w = json.load(f)
+            if "btc_lotti_aperti" in w and "btc_scalp_lotti" not in w:
+                w["btc_scalp_lotti"] = w.pop("btc_lotti_aperti")
+            if "btc_ops_completate" in w and "btc_scalp_completate" not in w:
+                w["btc_scalp_completate"] = w.pop("btc_ops_completate")
+            if "btc_pnl_totale" in w and "btc_scalp_pnl" not in w:
+                w["btc_scalp_pnl"] = w.pop("btc_pnl_totale")
+            for k, v in default.items():
+                w.setdefault(k, v)
+            return w
+        except Exception:
+            pass
+    return default
 
 
 def salva_wallet(wallet):
     wallet["ultimo_aggiornamento"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    with open(WALLET_FILE, "w") as f:
+    with open(WALLET_FILE, "w", encoding="utf-8") as f:
         json.dump(wallet, f, indent=2)
 
 
@@ -120,6 +138,81 @@ def aggiungi_log(wallet, msg):
     ts = datetime.now(timezone.utc).strftime("%d/%m %H:%M")
     wallet["log"].insert(0, f"[{ts}] {msg}")
     wallet["log"] = wallet["log"][:60]
+
+
+def controlla_alert_calcio(wallet):
+    oggi_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    alert_inviati = wallet.get("ultimo_alert_calcio", {})
+
+    for nome_camp, codice in CAMPIONATI_CALCIO.items():
+        if alert_inviati.get(codice) == oggi_str:
+            continue
+
+        frames = []
+        for stg in STAGIONI_CALCIO:
+            url = f"https://www.football-data.co.uk/mmz4281/{stg}/{codice}.csv"
+            try:
+                d = pd.read_csv(url, encoding="latin1")
+                if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d.columns):
+                    sub = d[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna().copy()
+                    sub["Stagione"] = f"20{stg[:2]}/{stg[2:]}"
+                    frames.append(sub)
+            except Exception:
+                continue
+
+        if not frames:
+            continue
+
+        df_c = pd.concat(frames, ignore_index=True)
+        df_c["Data_dt"] = pd.to_datetime(df_c["Date"], dayfirst=True, errors="coerce")
+        df_c = df_c.sort_values("Data_dt").reset_index(drop=True)
+
+        squadre_2627 = sorted(df_c[df_c["Stagione"] == "2026/27"]["HomeTeam"].unique().tolist())
+        if not squadre_2627:
+            continue
+
+        migliore = None
+        for sq in squadre_2627:
+            partite_sq = df_c[(df_c["HomeTeam"] == sq) | (df_c["AwayTeam"] == sq)].reset_index(drop=True)
+            if len(partite_sq) < 30:
+                continue
+
+            ritardo = 0
+            ritardi_storici = []
+            for _, r in partite_sq.iterrows():
+                hg, ag = int(r["FTHG"]), int(r["FTAG"])
+                in_casa = r["HomeTeam"] == sq
+                vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
+                if vince_2_1:
+                    ritardi_storici.append(ritardo)
+                    ritardo = 0
+                else:
+                    ritardo += 1
+
+            rit_medio = float(np.mean(ritardi_storici)) if ritardi_storici else float(len(partite_sq))
+            indice = round(ritardo / rit_medio, 2) if rit_medio > 0 else 0.0
+
+            if indice >= SOGLIA_INDICE_RITARDO_ALERT:
+                if migliore is None or indice > migliore["indice"]:
+                    migliore = {
+                        "squadra": sq,
+                        "ritardo": ritardo,
+                        "media": round(rit_medio, 1),
+                        "indice": indice,
+                    }
+
+        if migliore is not None:
+            msg = (
+                f"⚽ <b>ALERT RITARDO 2-1 ({nome_camp})</b>\n"
+                f"Squadra: <b>{migliore['squadra']}</b>\n"
+                f"Ritardo attuale: <b>{migliore['ritardo']} partite</b> (Media: {migliore['media']})\n"
+                f"Indice pressione: <b>{migliore['indice']}x</b>"
+            )
+            invia_telegram(msg)
+            aggiungi_log(wallet, f"⚽ Alert 2-1 {nome_camp}: {migliore['squadra']} ({migliore['indice']}x)")
+            alert_inviati[codice] = oggi_str
+
+    wallet["ultimo_alert_calcio"] = alert_inviati
 
 
 def esegui_ciclo():
@@ -133,9 +226,7 @@ def esegui_ciclo():
     except Exception as e:
         aggiungi_log(wallet, f"⚠️ Avviso connessione Bybit: {str(e)[:60]}")
 
-    # ==========================================
     # MODULO A: SCALPER BTC 1.000 OPERAZIONI (+0,10%)
-    # ==========================================
     try:
         ohlcv_btc_1m = exchange.fetch_ohlcv("BTC/USDT", timeframe="1m", limit=20)
         if ohlcv_btc_1m:
@@ -145,6 +236,8 @@ def esegui_ciclo():
 
             lotti_rimasti = []
             vendite_eseguite = 0
+            pnl_sessione_btc = 0.0
+
             for lotto in wallet["btc_scalp_lotti"]:
                 target_sell = lotto["prezzo_vendita"]
                 if max_recente >= target_sell or prezzo_btc_attuale >= target_sell:
@@ -158,6 +251,7 @@ def esegui_ciclo():
                     wallet["btc_scalp_completate"] += 1
                     wallet["btc_scalp_pnl"] = round(wallet["btc_scalp_pnl"] + pnl_lotto, 4)
                     vendite_eseguite += 1
+                    pnl_sessione_btc += pnl_lotto
 
                     wallet["storico_chiusi"].insert(0, {
                         "Coppia": "BTC/USDT (Scalp +0.10%)",
@@ -172,7 +266,12 @@ def esegui_ciclo():
 
             wallet["btc_scalp_lotti"] = lotti_rimasti
             if vendite_eseguite > 0:
-                aggiungi_log(wallet, f"⚡ BTC SCALP: Chiusi {vendite_eseguite} lotti a +0,10%! Totale: {wallet['btc_scalp_completate']}/1000")
+                msg_btc = (
+                    f"⚡ <b>BTC SCALP</b>: Chiusi {vendite_eseguite} lotti a +0,10% "
+                    f"(PnL: <b>{pnl_sessione_btc:+.2f}$</b>) | Totale: {wallet['btc_scalp_completate']}/{BTC_OBIETTIVO_OPS}"
+                )
+                aggiungi_log(wallet, f"⚡ BTC SCALP: Chiusi {vendite_eseguite} lotti ({pnl_sessione_btc:+.2f}$)")
+                invia_telegram(msg_btc)
 
             livello_vip, comm_attuale, soglia_ingresso = get_livello_vip(wallet["volume_scambiato_usd"])
 
@@ -187,7 +286,7 @@ def esegui_ciclo():
 
                 if compra_nuovo:
                     comm_a = BTC_LOTTO_USD * comm_attuale
-                    qty_btc = round(BTC_LOTTO_USD / prezzo_btc_attuale, 6)
+                    qty_btc = BTC_LOTTO_USD / prezzo_btc_attuale
                     target_v = round(prezzo_btc_attuale * (1 + BTC_TARGET_PCT), 2)
 
                     wallet["liquidita"] -= (BTC_LOTTO_USD + comm_a)
@@ -195,18 +294,16 @@ def esegui_ciclo():
                     wallet["btc_scalp_lotti"].append({
                         "prezzo_acquisto": round(prezzo_btc_attuale, 2),
                         "prezzo_vendita": target_v,
-                        "qty_btc": qty_btc,
+                        "qty_btc": round(qty_btc, 6),
                         "valore_usd": BTC_LOTTO_USD,
                         "comm_acq": round(comm_a, 4),
                         "ora": datetime.now(timezone.utc).strftime("%H:%M UTC")
                     })
-                    aggiungi_log(wallet, f"🟢 ACQUISTO BTC REALE @ ${prezzo_btc_attuale:,.2f} -> Target Vendita @ ${target_v:,.2f} (+0,10%)")
+                    aggiungi_log(wallet, f"🟢 ACQUISTO BTC @ ${prezzo_btc_attuale:,.2f} -> Target @ ${target_v:,.2f}")
     except Exception as e:
         aggiungi_log(wallet, f"⚠️ Errore modulo BTC Scalper: {str(e)[:60]}")
 
-    # ==========================================
     # MODULO B: PAIRS TRADING MULTI-MERCATO (80 COPPIE)
-    # ==========================================
     cache_crypto = {}
     cache_yf = {}
 
@@ -229,15 +326,18 @@ def esegui_ciclo():
                 cache_yf[simbolo] = df_y.dropna()
             return cache_yf[simbolo]
 
-    # 1. Verifica Ordini Limite Pendenti (mantiene quelli non ancora eseguiti/scaduti)
     pendenti_rimasti = []
     for ordine in wallet["ordini_pendenti"]:
+        cicli_attesa = ordine.get("cicli_attesa", 0) + 1
         try:
             df_a = get_serie(ordine["simbolo_a"], ordine["mercato"])
             df_b = get_serie(ordine["simbolo_b"], ordine["mercato"])
             if df_a is None or df_b is None:
-                pendenti_rimasti.append(ordine)
+                if cicli_attesa < MAX_CICLI_PENDENTE:
+                    ordine["cicli_attesa"] = cicli_attesa
+                    pendenti_rimasti.append(ordine)
                 continue
+
             min_a, max_a = float(df_a["l"].iloc[-2:].min()), float(df_a["h"].iloc[-2:].max())
             min_b, max_b = float(df_b["l"].iloc[-2:].min()), float(df_b["h"].iloc[-2:].max())
 
@@ -250,20 +350,25 @@ def esegui_ciclo():
                 if wallet["liquidita"] >= (costo_tot + comm):
                     wallet["liquidita"] -= (costo_tot + comm)
                     wallet["volume_scambiato_usd"] += costo_tot
-                    ordine["commissioni_pagate"] = comm
+                    ordine["commissioni_pagate"] = round(comm, 4)
                     ordine["data_apertura"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
+                    ordine.pop("cicli_attesa", None)
                     wallet["posizioni_aperte"].append(ordine)
+                    msg_open = f"✅ <b>ESEGUITO PAIRS</b> [{ordine['mercato']}] {ordine['coppia']} ({ordine['direzione']})"
                     aggiungi_log(wallet, f"✅ ESEGUITO LIMITE [{ordine['mercato']}] {ordine['coppia']}")
+                    invia_telegram(msg_open)
+            elif cicli_attesa < MAX_CICLI_PENDENTE:
+                ordine["cicli_attesa"] = cicli_attesa
+                pendenti_rimasti.append(ordine)
             else:
-                cicli = ordine.get("cicli_attesa", 0) + 1
-                if cicli < 4:
-                    ordine["cicli_attesa"] = cicli
-                    pendenti_rimasti.append(ordine)
+                aggiungi_log(wallet, f"⏳ Ordine scaduto: {ordine['coppia']}")
         except Exception:
-            pass
+            if cicli_attesa < MAX_CICLI_PENDENTE:
+                ordine["cicli_attesa"] = cicli_attesa
+                pendenti_rimasti.append(ordine)
+
     wallet["ordini_pendenti"] = pendenti_rimasti
 
-    # 2. Verifica Chiusura Posizioni Aperte
     ancora_aperte = []
     for pos in wallet["posizioni_aperte"]:
         try:
@@ -316,14 +421,15 @@ def esegui_ciclo():
                     "Rendimento %": round((pnl_netto / valore_tot) * 100, 2),
                     "Chiusura": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
                 })
+                msg_close = f"💰 <b>CHIUSO PAIRS</b> {pos['coppia']} [{motivo}]: <b>{pnl_netto:+.2f}$</b>"
                 aggiungi_log(wallet, f"💰 CHIUSO {pos['coppia']} [{motivo}]: {pnl_netto:+.2f}$")
+                invia_telegram(msg_close)
             else:
                 ancora_aperte.append(pos)
         except Exception:
             ancora_aperte.append(pos)
     wallet["posizioni_aperte"] = ancora_aperte
 
-    # 3. Scansione delle 80 coppie
     tutte_coppie = (
         [(a, b, "CRYPTO") for a, b in COPPIE_CRYPTO] +
         [(a, b, "FOREX") for a, b in COPPIE_FOREX] +
@@ -397,8 +503,9 @@ def esegui_ciclo():
                     "qty_b": valore_gamba / lim_b,
                     "valore_usd": valore_gamba,
                     "z_ingresso": round(z, 2),
-                    "cicli_attesa": 0
+                    "cicli_attesa": 0,
                 })
+                coppie_attive.add(nome_coppia)
                 aggiungi_log(wallet, f"📌 ORDINE [{mercato}] {nome_coppia} (Z={z:.2f}, p={p_val:.3f})")
             elif z < -soglia_ingresso:
                 lim_a = round(pa * (1 - RANGE_LIMITE), 5)
@@ -417,16 +524,20 @@ def esegui_ciclo():
                     "qty_b": valore_gamba / lim_b,
                     "valore_usd": valore_gamba,
                     "z_ingresso": round(z, 2),
-                    "cicli_attesa": 0
+                    "cicli_attesa": 0,
                 })
+                coppie_attive.add(nome_coppia)
                 aggiungi_log(wallet, f"📌 ORDINE [{mercato}] {nome_coppia} (Z={z:.2f}, p={p_val:.3f})")
         except Exception:
             continue
 
+    # MODULO C: CONTROLLO RITARDI CALCIO 2-1 (1 VOLTA AL GIORNO PER CAMPIONATO)
+    controlla_alert_calcio(wallet)
+
     livello_vip, comm_attuale, _ = get_livello_vip(wallet["volume_scambiato_usd"])
     aggiungi_log(
         wallet,
-        f"Scan 80 coppie: {cointegrate_trovate} coint. | BTC Scalp: {wallet['btc_scalp_completate']}/1000 | VIP: {livello_vip} ({comm_attuale*100:.3f}%)"
+        f"Scan 80 coppie: {cointegrate_trovate} coint. | BTC Scalp: {wallet['btc_scalp_completate']}/{BTC_OBIETTIVO_OPS} | VIP: {livello_vip} ({comm_attuale*100:.3f}%)"
     )
     salva_wallet(wallet)
 
