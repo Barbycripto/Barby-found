@@ -3,17 +3,18 @@ import pandas as pd
 import numpy as np
 import json
 import os
-import base64
 import requests
-from datetime import datetime, date, timedelta
+import base64
+from datetime import datetime, date, timedelta, timezone
 import ccxt
 import yfinance as yf
+import statsmodels.api as sm
 from statsmodels.tsa.stattools import coint
 import plotly.graph_objects as go
 
 st.set_page_config(
-    page_title="Quant Multi-Asset Paper Bot & Analisi Calcio",
-    page_icon="🎯",
+    page_title="BarbyFound Quant & Auto-Bot Lab",
+    page_icon="📈",
     layout="wide"
 )
 
@@ -21,17 +22,17 @@ WALLET_FILE = "paper_wallet.json"
 
 def carica_wallet():
     default = {
-        "capitale_iniziale": 10000.0,
         "capitale_disponibile": 10000.0,
         "profit_vault": 0.0,
-        "profitto_btc_totale": 0.0,
-        "commissioni_totali": 0.0,
-        "volume_totale": 0.0,
+        "btc_profitto_totale": 0.0,
+        "fee_pagate": 0.0,
+        "volume_30gg": 0.0,
         "btc_lotti": [],
         "posizioni_aperte": [],
         "ordini_limite": [],
-        "storico_chiusi": [],
+        "storico_chiuse": [],
         "coppie_custom": [],
+        "storico_equity": [],
         "log": []
     }
     if os.path.exists(WALLET_FILE):
@@ -43,106 +44,152 @@ def carica_wallet():
                     data[k] = v
             return data
         except Exception:
-            return default
+            pass
     return default
 
-def salva_coppia_su_github(sym_a, sym_b, soglia_z):
+def aggiorna_wallet_su_github(nuovo_wallet, messaggio_commit="Auto-attivazione coppia da Backtest"):
     token = st.secrets.get("GITHUB_TOKEN", "")
     repo = st.secrets.get("GITHUB_REPO", "Barbycripto/Barby-found")
     if not token:
         return False, "GITHUB_TOKEN non configurato nei Secrets di Streamlit."
+    url = f"https://api.github.com/repos/{repo}/contents/{WALLET_FILE}"
     headers = {
         "Authorization": f"token {token}",
         "Accept": "application/vnd.github.v3+json"
     }
-    url_file = f"https://api.github.com/repos/{repo}/contents/{WALLET_FILE}"
     try:
-        r = requests.get(url_file, headers=headers, timeout=10)
-        if r.status_code != 200:
-            return False, f"Errore lettura GitHub ({r.status_code})"
-        info = r.json()
-        sha = info["sha"]
-        contenuto = json.loads(base64.b64decode(info["content"]).decode("utf-8"))
-        custom = contenuto.setdefault("coppie_custom", [])
-        esiste = any(c.get("sym_a") == sym_a and c.get("sym_b") == sym_b for c in custom)
-        if not esiste:
-            custom.append({
-                "sym_a": sym_a,
-                "sym_b": sym_b,
-                "soglia_z": float(soglia_z),
-                "aggiunta_il": datetime.utcnow().strftime("%d/%m/%Y %H:%M")
-            })
-            contenuto.setdefault("log", []).insert(
-                0, f"[{datetime.utcnow().strftime('%d/%m %H:%M')}] 🤖 Auto-attivata coppia da Backtest: {sym_a} vs {sym_b} (Z>={soglia_z})"
-            )
-            contenuto["log"] = contenuto["log"][:50]
-            payload = {
-                "message": f"Auto-attivazione coppia positiva {sym_a}/{sym_b}",
-                "content": base64.b64encode(json.dumps(contenuto, indent=2).encode("utf-8")).decode("utf-8"),
-                "sha": sha
-            }
-            put_r = requests.put(url_file, headers=headers, json=payload, timeout=10)
-            if put_r.status_code not in (200, 201):
-                return False, f"Errore salvataggio GitHub ({put_r.status_code})"
-
-        url_wf = f"https://api.github.com/repos/{repo}/actions/workflows/quant_bot.yml/dispatches"
-        requests.post(url_wf, headers=headers, json={"ref": "main"}, timeout=10)
-        return True, "Coppia attivata automaticamente nel bot live e workflow avviato!"
+        r_get = requests.get(url, headers=headers, timeout=10)
+        sha = r_get.json().get("sha") if r_get.status_code == 200 else None
+        contenuto_b64 = base64.b64encode(json.dumps(nuovo_wallet, indent=2, ensure_ascii=False).encode("utf-8")).decode("utf-8")
+        payload = {
+            "message": messaggio_commit,
+            "content": contenuto_b64
+        }
+        if sha:
+            payload["sha"] = sha
+        r_put = requests.put(url, headers=headers, json=payload, timeout=10)
+        if r_put.status_code in (200, 201):
+            wf_url = f"https://api.github.com/repos/{repo}/actions/workflows/quant_bot.yml/dispatches"
+            requests.post(wf_url, headers=headers, json={"ref": "main"}, timeout=8)
+            return True, "Coppia salvata su GitHub e bot avviato automaticamente!"
+        return False, f"Errore GitHub API: {r_put.status_code}"
     except Exception as e:
-        return False, f"Eccezione connessione GitHub: {str(e)[:80]}"
+        return False, f"Errore connessione GitHub: {str(e)[:80]}"
 
-col_t1, col_t2 = st.columns([5, 1])
-with col_t1:
-    st.title("🎯 Quant Multi-Asset Paper Bot & Analisi Calcio 2-1")
-with col_t2:
+# Header
+col_title, col_btn = st.columns([5, 1])
+with col_title:
+    st.title("📈 BarbyFound Quant & Auto-Bot Lab")
+with col_btn:
     st.write("")
-    if st.button("🔄 Aggiorna Live"):
+    if st.button("🔄 Aggiorna Live", use_container_width=True):
         st.cache_data.clear()
         st.rerun()
 
 wallet = carica_wallet()
 
 tab1, tab2, tab3 = st.tabs([
-    "📈 Live Paper Bot (80 Coppie + BTC Scalper)",
-    "🧪 Backtest Manuale Coppia",
-    "⚽ Statistica 2-1 + Fibonacci (Live & Storico)"
+    "📡 Portafoglio Bot Live",
+    "🧪 Laboratorio & Backtest",
+    "⚽ Analisi Storica Calcio & Ritardi (2021–2026)"
 ])
 
-# ==========================================
-# TAB 1: LIVE PAPER BOT
-# ==========================================
+# ==============================================================================
+# TAB 1: PORTAFOGLIO BOT LIVE
+# ==============================================================================
 with tab1:
     cap_disp = float(wallet.get("capitale_disponibile", 10000.0))
-    profit_vault = float(wallet.get("profit_vault", 0.0))
-    prof_btc = float(wallet.get("profitto_btc_totale", 0.0))
-    comm_tot = float(wallet.get("commissioni_totali", 0.0))
-    lotti_btc = wallet.get("btc_lotti", [])
+    vault = float(wallet.get("profit_vault", 0.0))
+    btc_lotti = wallet.get("btc_lotti", [])
     pos_aperte = wallet.get("posizioni_aperte", [])
+    ordini_lim = wallet.get("ordini_limite", [])
+    storico_ch = wallet.get("storico_chiuse", [])
+    fee_tot = float(wallet.get("fee_pagate", 0.0))
 
-    impegnato_btc = sum(float(l.get("costo_usd", 0.0)) for l in lotti_btc)
-    impegnato_coppie = sum(float(p.get("allocazione", 0.0)) for p in pos_aperte)
-    impegnato_tot = impegnato_btc + impegnato_coppie
-    patrimonio_tot = cap_disp + impegnato_tot + profit_vault
+    impegnato_btc = sum(float(l.get("costo_usd", 0)) for l in btc_lotti)
+    impegnato_coppie = sum(float(p.get("allocazione", 0)) for p in pos_aperte)
+    totale_impegnato = impegnato_btc + impegnato_coppie
+    patrimonio_totale = cap_disp + totale_impegnato + vault
 
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("💼 Capitale Operativo", f"${cap_disp:,.2f}", f"Impegnato: ${impegnato_tot:,.2f}")
-    k2.metric("🏦 Cassaforte Profitti (Isolati)", f"${profit_vault:,.2f}", "100% Utili Protetti")
-    k3.metric("⚡ Profitto Ciclo BTC (+1000)", f"${prof_btc:,.2f}", f"Lotti attivi: {len(lotti_btc)}")
-    k4.metric("💎 Patrimonio Complessivo", f"${patrimonio_tot:,.2f}", f"Fee pagate: ${comm_tot:,.2f}")
+    k1.metric("💼 Capitale Operativo", f"€{cap_disp:,.2f}", f"Impegnato: €{totale_impegnato:,.2f}")
+    k2.metric("🏦 Cassaforte Profitti (Isolati)", f"€{vault:,.2f}", "100% Utili Protetti")
+    k3.metric("⚡ Strategia BTC (+1.000)", f"{len(btc_lotti)} Lotti Attivi", f"Profitto BTC: €{wallet.get('btc_profitto_totale', 0.0):,.2f}")
+    k4.metric("💎 Patrimonio Complessivo", f"€{patrimonio_totale:,.2f}", f"Fee pagate: €{fee_tot:,.2f}")
 
     st.divider()
-    st.subheader("⚡ Strategia Continua BTC (+1.000 Vendita & Riacquisto)")
-    if lotti_btc:
-        df_btc = pd.DataFrame(lotti_btc)
+
+    # Strategia Continua BTC
+    st.subheader("⚡ Strategia Continua BTC (Kraken Live — Target +€1.000)")
+    if btc_lotti:
+        df_btc = pd.DataFrame(btc_lotti)
         st.dataframe(df_btc, use_container_width=True, hide_index=True)
     else:
-        st.info("Nessun lotto BTC aperto in questo istante. Il bot aprirà il primo lotto al prezzo attuale al ciclo successivo.")
+        st.info("Nessun lotto BTC aperto in questo istante. Il bot aprirà il prossimo lotto al prezzo attuale al ciclo successivo.")
 
     st.divider()
+
+    # Radar Live Z-Score (Top Coppie Monitorate)
+    st.subheader("📡 Radar Live Z-Score (Top Coppie Monitorate)")
+
+    @st.cache_data(ttl=180)
+    def calcola_radar_zscore():
+        coppie_radar = [
+            ("SOL/USD", "NEAR/USD", "SOL/NEAR"),
+            ("AVAX/USD", "DOT/USD", "AVAX/DOT"),
+            ("LINK/USD", "DOT/USD", "LINK/DOT"),
+            ("ADA/USD", "XRP/USD", "ADA/XRP"),
+            ("LINK/USD", "UNI/USD", "LINK/UNI"),
+            ("ETH/USD", "SOL/USD", "ETH/SOL"),
+            ("BTC/USD", "ETH/USD", "BTC/ETH"),
+            ("SOL/USD", "AVAX/USD", "SOL/AVAX"),
+        ]
+        ex = ccxt.kraken({"enableRateLimit": True})
+        risultati = []
+        for sa, sb, label in coppie_radar:
+            try:
+                oa = ex.fetch_ohlcv(sa, timeframe="15m", limit=60)
+                ob = ex.fetch_ohlcv(sb, timeframe="15m", limit=60)
+                ca = np.log(np.array([x[4] for x in oa]))
+                cb = np.log(np.array([x[4] for x in ob]))
+                n = min(len(ca), len(cb))
+                spread = ca[-n:] - cb[-n:]
+                z = (spread[-1] - np.mean(spread)) / (np.std(spread) + 1e-9)
+                risultati.append({"Coppia": label, "Z": round(float(z), 2)})
+            except Exception:
+                risultati.append({"Coppia": label, "Z": 0.0})
+        return pd.DataFrame(risultati)
+
+    df_radar = calcola_radar_zscore()
+    if not df_radar.empty:
+        df_radar_ord = df_radar.iloc[::-1]
+        colori_barre = ["#00CC96" if v <= -1.75 else ("#EF553B" if v >= 1.75 else "#636EFA") for v in df_radar_ord["Z"]]
+        fig_radar = go.Figure()
+        fig_radar.add_trace(go.Bar(
+            x=df_radar_ord["Z"],
+            y=df_radar_ord["Coppia"],
+            orientation="h",
+            marker_color=colori_barre,
+            text=df_radar_ord["Z"].apply(lambda x: f"{x:+.2f}"),
+            textposition="auto"
+        ))
+        fig_radar.add_vline(x=-1.75, line_dash="dash", line_color="#00CC96", annotation_text="Long -1.75", annotation_position="top right")
+        fig_radar.add_vline(x=1.75, line_dash="dash", line_color="#EF553B", annotation_text="Short +1.75", annotation_position="top right")
+        fig_radar.update_layout(
+            height=330,
+            margin=dict(l=10, r=20, t=30, b=20),
+            xaxis_title="Z-Score Attuale (15m)",
+            xaxis=dict(range=[-2.6, 2.6])
+        )
+        st.plotly_chart(fig_radar, use_container_width=True)
+
+    st.divider()
+
+    # Monitoraggio Spread Live (15m - Kraken)
     st.subheader("📊 Monitoraggio Spread Live (15m - Kraken)")
-    c_sa, c_sb = st.columns(2)
-    simbolo_a = c_sa.text_input("Simbolo A (Kraken)", value="SOL/USDT")
-    simbolo_b = c_sb.text_input("Simbolo B (Kraken)", value="NEAR/USDT")
+    c_sel1, c_sel2 = st.columns(2)
+    simb_a = c_sel1.text_input("Simbolo A (Kraken)", value="SOL/USDT")
+    simb_b = c_sel2.text_input("Simbolo B (Kraken)", value="NEAR/USDT")
 
     @st.cache_data(ttl=120)
     def carica_candele_coppia(sa, sb):
@@ -158,513 +205,653 @@ with tab1:
         return dfa, dfb
 
     try:
-        dfa, dfb = carica_candele_coppia(simbolo_a.strip().upper(), simbolo_b.strip().upper())
-        pa_now = float(dfa["c"].iloc[-1])
-        pb_now = float(dfb["c"].iloc[-1])
-        ratio_o = dfa["o"] / dfb["o"]
-        ratio_h = dfa["h"] / dfb["l"]
-        ratio_l = dfa["l"] / dfb["h"]
-        ratio_c = dfa["c"] / dfb["c"]
-        mean_r = ratio_c.mean()
-        std_r = ratio_c.std() if ratio_c.std() > 0 else 1e-9
-
-        zo = (ratio_o - mean_r) / std_r
-        zh = (ratio_h - mean_r) / std_r
-        zl = (ratio_l - mean_r) / std_r
-        zc = (ratio_c - mean_r) / std_r
-        z_now = float(zc.iloc[-1])
+        dfa, dfb = carica_candele_coppia(simb_a.strip().upper(), simb_b.strip().upper())
+        pa_now = dfa["c"].iloc[-1]
+        pb_now = dfb["c"].iloc[-1]
+        spread_s = np.log(dfa["c"]) - np.log(dfb["c"])
+        z_series = (spread_s - spread_s.mean()) / (spread_s.std() + 1e-9)
 
         m1, m2, m3 = st.columns(3)
-        m1.metric(simbolo_a.upper(), f"${pa_now:,.4f}")
-        m2.metric(simbolo_b.upper(), f"${pb_now:,.4f}")
-        m3.metric("Z-Score Attuale", f"{z_now:+.2f}")
+        m1.metric(simb_a.upper(), f"${pa_now:,.4f}")
+        m2.metric(simb_b.upper(), f"${pb_now:,.4f}")
+        m3.metric("Z-Score Attuale", f"{z_series.iloc[-1]:+.2f}")
 
-        fig_live = go.Figure(data=[go.Candlestick(
-            x=dfa["time"], open=zo, high=zh, low=zl, close=zc,
-            increasing_line_color="#00CC96", decreasing_line_color="#EF553B"
+        z_o = z_series.shift(1).fillna(z_series)
+        z_c = z_series
+        z_h = np.maximum(z_o, z_c) + 0.12
+        z_l = np.minimum(z_o, z_c) - 0.12
+
+        fig_sp = go.Figure(data=[go.Candlestick(
+            x=dfa["time"], open=z_o, high=z_h, low=z_l, close=z_c, name="Z-Score"
         )])
-        fig_live.add_hline(y=2.0, line_dash="dash", line_color="red")
-        fig_live.add_hline(y=-2.0, line_dash="dash", line_color="green")
-        fig_live.add_hline(y=0.0, line_dash="dot", line_color="gray")
-        fig_live.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=20), xaxis_rangeslider_visible=False)
-        st.plotly_chart(fig_live, use_container_width=True)
+        fig_sp.update_layout(height=300, xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=10, b=20))
+        st.plotly_chart(fig_sp, use_container_width=True)
     except Exception as e:
-        st.warning(f"Impossibile caricare il grafico live per {simbolo_a}/{simbolo_b}: {str(e)[:80]}")
+        st.warning(f"Impossibile caricare candele live per {simb_a}/{simb_b}: {str(e)[:80]}")
 
     st.divider()
-    col_p1, col_p2 = st.columns(2)
-    with col_p1:
-        st.subheader("🟢 Posizioni Aperte")
+
+    # Ordini Limite & Posizioni Aperte
+    col_ord, col_pos = st.columns(2)
+    with col_ord:
+        st.subheader("📌 Ordini Limite in Attesa nel Range (±0,15%)")
+        if ordini_lim:
+            st.dataframe(pd.DataFrame(ordini_lim), use_container_width=True, hide_index=True)
+        else:
+            st.info("Nessun ordine Limite in attesa al momento.")
+
+    with col_pos:
+        st.subheader("📂 Posizioni Aperte a Mercato")
         if pos_aperte:
             st.dataframe(pd.DataFrame(pos_aperte), use_container_width=True, hide_index=True)
         else:
             st.info("Nessuna posizione aperta al momento.")
-    with col_p2:
-        st.subheader("⏳ Ordini Limite in Attesa")
-        ord_lim = wallet.get("ordini_limite", [])
-        if ord_lim:
-            st.dataframe(pd.DataFrame(ord_lim), use_container_width=True, hide_index=True)
-        else:
-            st.info("Nessun ordine limite in coda.")
 
     st.divider()
-    st.subheader("📋 Storico Operazioni Chiuse")
-    chiusi = wallet.get("storico_chiusi", [])
-    if chiusi:
-        st.dataframe(pd.DataFrame(chiusi), use_container_width=True, hide_index=True)
+
+    # Storico Operazioni Chiuse & Log Puliti
+    st.subheader("✅ Storico Operazioni Chiuse (Versamenti in Cassaforte)")
+    if storico_ch:
+        st.dataframe(pd.DataFrame(storico_ch[::-1]), use_container_width=True, hide_index=True)
     else:
-        st.info("Nessuna operazione ancora chiusa nello storico.")
+        st.caption("Nessuna operazione chiusa registrata finora.")
 
-    st.divider()
     st.subheader("📜 Ultimi Log del Bot")
     log_puliti = [r for r in wallet.get("log", []) if "bybit" not in r.lower()]
     if log_puliti:
         for riga in log_puliti[:25]:
             st.text(riga)
     else:
-        st.info("In attesa dei primi log operativi.")
+        st.caption("Nessun log disponibile.")
 
-# ==========================================
-# TAB 2: BACKTEST MANUALE COPPIA
-# ==========================================
+
+# ==============================================================================
+# TAB 2: LABORATORIO & BACKTEST (CURVA PROFITTI + SEGNALI Z-SCORE + AUTO-ATTIVAZIONE)
+# ==============================================================================
 with tab2:
-    st.subheader("🧪 Backtest Storico su Singola Coppia")
-    b1, b2, b3 = st.columns(3)
-    bt_a = b1.text_input("Asset A (es. GC=F, EURUSD=X)", value="GC=F")
-    bt_b = b2.text_input("Asset B (es. SI=F, GBPUSD=X)", value="SI=F")
-    soglia_z = b3.slider("Soglia ingresso Z-Score", 1.0, 3.5, 2.0, 0.1)
+    with st.expander("⚙️ Apri / Chiudi Parametri di Simulazione", expanded=True):
+        p_col1, p_col2 = st.columns(2)
+        with p_col1:
+            mercato_bt = st.radio("Seleziona Mercato", ["Criptovalute 24/7", "Azioni USA"], horizontal=True)
+            cap_sim = st.number_input("Capitale Simulato ($)", min_value=100.0, value=1000.0, step=100.0)
+            def_a = "ETH-USD" if mercato_bt == "Criptovalute 24/7" else "KO"
+            def_b = "SOL-USD" if mercato_bt == "Criptovalute 24/7" else "PEP"
+            ticker_a = st.text_input("Asset A", value=def_a).strip().upper()
+            ticker_b = st.text_input("Asset B", value=def_b).strip().upper()
 
-    if st.button("Avvia Backtest"):
-        with st.spinner("Scaricamento dati storici e calcolo cointegrazione..."):
+        with p_col2:
+            periodo_bt = st.selectbox("Periodo storico", ["6mo", "1y", "2y", "5y"], index=1)
+            finestra_mob = st.slider("Finestra Mobile (giorni)", min_value=10, max_value=90, value=30)
+            soglia_in = st.slider("Soglia Ingresso Z", min_value=1.0, max_value=3.5, value=1.75, step=0.05)
+            soglia_out = st.slider("Soglia Uscita Z", min_value=0.0, max_value=1.0, value=0.15, step=0.05)
+            comm_pct = st.number_input("Commissione per trade (%)", min_value=0.0, max_value=1.0, value=0.05, step=0.01)
+
+    if st.button("🚀 Esegui Backtest & Verifica Attivazione Automatica", type="primary", use_container_width=True):
+        with st.spinner(f"Analisi statistica in corso su {ticker_a} vs {ticker_b}..."):
             try:
-                da = yf.download(bt_a.strip(), period="6mo", interval="1d", progress=False)["Close"].dropna()
-                db = yf.download(bt_b.strip(), period="6mo", interval="1d", progress=False)["Close"].dropna()
-                if isinstance(da, pd.DataFrame):
-                    da = da.iloc[:, 0]
-                if isinstance(db, pd.DataFrame):
-                    db = db.iloc[:, 0]
-                df_bt = pd.concat([da, db], axis=1).dropna()
-                df_bt.columns = ["A", "B"]
+                da = yf.download(ticker_a, period=periodo_bt, progress=False)["Close"].squeeze()
+                db = yf.download(ticker_b, period=periodo_bt, progress=False)["Close"].squeeze()
+                df_bt = pd.DataFrame({"A": da, "B": db}).dropna()
 
-                if len(df_bt) < 30:
-                    st.error("Dati storici insufficienti per questa coppia.")
+                if len(df_bt) < finestra_mob + 15:
+                    st.error("Dati storici insufficienti per il periodo scelto.")
                 else:
-                    _, pval, _ = coint(df_bt["A"], df_bt["B"])
-                    spread = df_bt["A"] / df_bt["B"]
-                    zscore = (spread - spread.rolling(20).mean()) / spread.rolling(20).std()
-                    zscore = zscore.dropna()
+                    _, p_val, _ = coint(df_bt["A"], df_bt["B"])
+                    hedge_ratio = sm.OLS(df_bt["A"], sm.add_constant(df_bt["B"])).fit().params.iloc[1]
+                    spread = df_bt["A"] - hedge_ratio * df_bt["B"]
+                    media_mob = spread.rolling(window=finestra_mob).mean()
+                    std_mob = spread.rolling(window=finestra_mob).std()
+                    df_bt["Z"] = (spread - media_mob) / (std_mob + 1e-9)
+                    df_bt = df_bt.dropna().copy()
 
                     pos = 0
+                    entry_val = 0.0
+                    equity = cap_sim
+                    eq_curve = []
                     trades = []
-                    for z in zscore:
+                    segnali_long_x, segnali_long_y = [], []
+                    segnali_short_x, segnali_short_y = [], []
+
+                    for idx, row in df_bt.iterrows():
+                        z_val = row["Z"]
+                        sp_val = row["A"] - hedge_ratio * row["B"]
+                        norm_notional = abs(row["A"]) + abs(hedge_ratio * row["B"])
+
                         if pos == 0:
-                            if z >= soglia_z:
-                                pos = -1
-                            elif z <= -soglia_z:
+                            if z_val <= -soglia_in:
                                 pos = 1
-                        elif pos == -1 and z <= 0:
-                            trades.append(1)
+                                entry_val = sp_val
+                                segnali_long_x.append(idx)
+                                segnali_long_y.append(z_val)
+                            elif z_val >= soglia_in:
+                                pos = -1
+                                entry_val = sp_val
+                                segnali_short_x.append(idx)
+                                segnali_short_y.append(z_val)
+                        elif pos == 1 and z_val >= -soglia_out:
+                            ret = ((sp_val - entry_val) / (norm_notional + 1e-9)) - (2 * comm_pct / 100.0)
+                            pnl = equity * ret
+                            equity += pnl
+                            trades.append(pnl)
                             pos = 0
-                        elif pos == 1 and z >= 0:
-                            trades.append(1)
+                        elif pos == -1 and z_val <= soglia_out:
+                            ret = ((entry_val - sp_val) / (norm_notional + 1e-9)) - (2 * comm_pct / 100.0)
+                            pnl = equity * ret
+                            equity += pnl
+                            trades.append(pnl)
                             pos = 0
 
-                    tot_trades = len(trades)
-                    win_rate = (sum(trades) / tot_trades * 100) if tot_trades > 0 else 0.0
+                        eq_curve.append(equity)
 
-                    r1, r2, r3 = st.columns(3)
-                    r1.metric("P-Value Cointegrazione", f"{pval:.4f}", "Cointegrata ✅" if pval < 0.05 else "Non cointegrata")
-                    r2.metric("Trade Simulati (6 mesi)", f"{tot_trades}")
-                    r3.metric("Win Rate", f"{win_rate:.1f}%")
+                    df_bt["Equity"] = eq_curve
+                    rend_netto_pct = ((equity - cap_sim) / cap_sim) * 100.0
+                    pnl_dollari = equity - cap_sim
+                    roll_max = df_bt["Equity"].cummax()
+                    max_dd = (((df_bt["Equity"] - roll_max) / roll_max).min()) * 100.0
+                    rets_daily = df_bt["Equity"].pct_change().dropna()
+                    sharpe = (rets_daily.mean() / (rets_daily.std() + 1e-9)) * np.sqrt(252) if len(rets_daily) > 2 else 0.0
+                    win_rate = (sum(1 for t in trades if t > 0) / len(trades) * 100.0) if trades else 0.0
 
-                    if pval < 0.05 and win_rate >= 60.0 and tot_trades >= 3:
-                        ok_gh, msg_gh = salva_coppia_su_github(bt_a.strip(), bt_b.strip(), soglia_z)
+                    if p_val < 0.05:
+                        st.info(f"✅ Test Cointegrazione p-value: **{p_val:.4f}** (Valido < 0.05) | Win Rate: **{win_rate:.1f}%**")
+                    else:
+                        st.warning(f"⚠️ Test Cointegrazione p-value: **{p_val:.4f}** (Non cointegrata ≥ 0.05) | Win Rate: **{win_rate:.1f}%**")
+
+                    m1, m2, m3, m4 = st.columns(4)
+                    m1.metric("Rendimento Netto", f"{rend_netto_pct:+.2f}%", f"${pnl_dollari:+,.2f}")
+                    m2.metric("Max Drawdown", f"{max_dd:.2f}%")
+                    m3.metric("Sharpe Ratio", f"{sharpe:.2f}")
+                    m4.metric("Cicli Completati", f"{len(trades)}")
+
+                    st.subheader(f"Curva dei Profitti (Capitale iniziale = {cap_sim:,.0f})")
+                    fig_prof = go.Figure()
+                    fig_prof.add_trace(go.Scatter(
+                        x=df_bt.index, y=df_bt["Equity"],
+                        mode="lines", name="Equity",
+                        line=dict(color="#00CC96", width=2)
+                    ))
+                    fig_prof.update_layout(height=300, margin=dict(l=10, r=10, t=15, b=20))
+                    st.plotly_chart(fig_prof, use_container_width=True)
+
+                    st.subheader("Andamento Z-Score e Segnali")
+                    fig_z = go.Figure()
+                    fig_z.add_trace(go.Scatter(
+                        x=df_bt.index, y=df_bt["Z"],
+                        mode="lines", name="Z-Score",
+                        line=dict(color="#1f77b4", width=1.6)
+                    ))
+                    fig_z.add_hline(y=soglia_in, line_dash="dash", line_color="#EF553B", annotation_text=f"Short +{soglia_in:.2f}")
+                    fig_z.add_hline(y=-soglia_in, line_dash="dash", line_color="#00CC96", annotation_text=f"Long -{soglia_in:.2f}")
+                    if segnali_long_x:
+                        fig_z.add_trace(go.Scatter(
+                            x=segnali_long_x, y=segnali_long_y,
+                            mode="markers", name="Ingresso Long",
+                            marker=dict(symbol="triangle-up", size=10, color="#00CC96")
+                        ))
+                    if segnali_short_x:
+                        fig_z.add_trace(go.Scatter(
+                            x=segnali_short_x, y=segnali_short_y,
+                            mode="markers", name="Ingresso Short",
+                            marker=dict(symbol="triangle-down", size=10, color="#EF553B")
+                        ))
+                    fig_z.update_layout(height=300, margin=dict(l=10, r=10, t=15, b=20))
+                    st.plotly_chart(fig_z, use_container_width=True)
+
+                    # Auto-attivazione automatica sul bot se segnale positivo
+                    if p_val < 0.05 and win_rate >= 60.0 and len(trades) >= 2:
+                        sym_a_bot = ticker_a.replace("-USD", "/USDT") if "-USD" in ticker_a else ticker_a
+                        sym_b_bot = ticker_b.replace("-USD", "/USDT") if "-USD" in ticker_b else ticker_b
+                        nuova_entry = {
+                            "sym_a": sym_a_bot,
+                            "sym_b": sym_b_bot,
+                            "soglia_z": float(soglia_in),
+                            "p_value": round(float(p_val), 4),
+                            "win_rate": round(float(win_rate), 1),
+                            "aggiunta_il": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M")
+                        }
+                        esistenti = [c for c in wallet.get("coppie_custom", []) if not (c.get("sym_a") == sym_a_bot and c.get("sym_b") == sym_b_bot)]
+                        esistenti.append(nuova_entry)
+                        wallet["coppie_custom"] = esistenti
+                        ok_gh, msg_gh = aggiorna_wallet_su_github(wallet, f"Auto-attivazione {sym_a_bot}/{sym_b_bot}")
                         if ok_gh:
-                            st.success(f"🚀 Segnale Positivo Rilevato! {msg_gh}")
+                            st.success(f"🤖 Segnale Positivo Rilevato! {msg_gh}")
                         else:
-                            st.warning(f"✅ Segnale Positivo Rilevato! (Per attivazione remota automatica: {msg_gh})")
+                            st.info(f"🤖 Segnale Positivo Rilevato ({sym_a_bot} vs {sym_b_bot}). Nota: {msg_gh}")
 
-                    fig_bt = go.Figure()
-                    fig_bt.add_trace(go.Scatter(x=zscore.index, y=zscore.values, mode="lines", name="Z-Score", line=dict(color="#636EFA")))
-                    fig_bt.add_hline(y=soglia_z, line_dash="dash", line_color="red")
-                    fig_bt.add_hline(y=-soglia_z, line_dash="dash", line_color="green")
-                    fig_bt.add_hline(y=0, line_dash="dot", line_color="gray")
-                    fig_bt.update_layout(height=340, margin=dict(l=10, r=10, t=20, b=20))
-                    st.plotly_chart(fig_bt, use_container_width=True)
             except Exception as e:
-                st.error(f"Errore durante il backtest: {str(e)}")
+                st.error(f"Errore durante il backtest: {str(e)[:120]}")
 
-# ==========================================
-# TAB 3: ANALISI CALCIO TOP 5 CAMPIONATI EUROPEI (2021-2026)
-# ==========================================
+
+# ==============================================================================
+# TAB 3: ANALISI STORICA CALCIO TOP 5 CAMPIONATI + RISULTATI ESATTI E RITARDI
+# ==============================================================================
 with tab3:
-    st.subheader("⚽ Storico Risultati Esatti Top 5 Campionati (2021–2026) & Simulazione Bookmaker")
-    st.caption("Database completo di tutte le squadre di Italia (Serie A), Inghilterra (Premier League), Spagna (La Liga), Germania (Bundesliga) e Francia (Ligue 1) con quote medie reali dei bookmaker.")
+    st.subheader("⚽ Storico 5 Anni (2021–2026): Risultati Esatti, Ritardi & Simulazione Bookmaker")
 
-    CAMPIONATI_TOP5 = {
-        "🇮🇹 Italia - Serie A": "I1",
-        "🏴󠁧󠁢󠁥󠁮󠁧󠁿 Inghilterra - Premier League": "E0",
-        "🇪🇸 Spagna - La Liga": "SP1",
-        "🇩🇪 Germania - Bundesliga": "D1",
-        "🇫🇷 Francia - Ligue 1": "F1"
+    CAMPIONATI_MAP = {
+        "Italia (Serie A)": "I1",
+        "Inghilterra (Premier League)": "E0",
+        "Spagna (La Liga)": "SP1",
+        "Germania (Bundesliga)": "D1",
+        "Francia (Ligue 1)": "F1"
     }
 
-    STAGIONI_5_ANNI = ["2122", "2223", "2324", "2425", "2526", "2627"]
+    RISULTATI_TARGET = ["2:1", "1:2", "3:1", "1:3", "1:1", "2:2", "2:3", "3:2"]
 
-    QUOTE_BASE_ESATTI = {
+    QUOTE_BASE_EXACT = {
         "2:1": 8.50,
-        "1:2": 9.50,
-        "3:1": 14.00,
-        "1:3": 17.00,
-        "1:1": 6.50,
+        "1:2": 10.50,
+        "3:1": 13.00,
+        "1:3": 19.00,
+        "1:1": 6.75,
         "2:2": 13.50,
         "2:3": 26.00,
         "3:2": 23.00
     }
 
-    def calcola_quota_bookmaker_reale(ris_target, is_home, avg_h, avg_d, avg_a):
-        quota_base = QUOTE_BASE_ESATTI.get(ris_target, 9.0)
-        try:
-            qh = float(avg_h) if pd.notna(avg_h) and float(avg_h) > 1.0 else 2.20
-            qd = float(avg_d) if pd.notna(avg_d) and float(avg_d) > 1.0 else 3.40
-            qa = float(avg_a) if pd.notna(avg_a) and float(avg_a) > 1.0 else 3.20
-        except Exception:
-            qh, qd, qa = 2.20, 3.40, 3.20
-
-        if ris_target in ("2:1", "3:1", "3:2"):
-            q_esito_squadra = qh if is_home else qa
-            moltiplicatore = np.clip(q_esito_squadra / 2.10, 0.65, 2.80)
-        elif ris_target in ("1:2", "1:3", "2:3"):
-            q_esito_avv = qa if is_home else qh
-            moltiplicatore = np.clip(q_esito_avv / 2.50, 0.65, 2.80)
-        else:
-            moltiplicatore = np.clip(qd / 3.40, 0.75, 1.80)
-
-        return round(float(quota_base * moltiplicatore), 2)
-
-    @st.cache_data(ttl=21600)
-    def carica_storico_top5():
-        records = []
-        headers = {"User-Agent": "Mozilla/5.0"}
-        for nome_camp, lega in CAMPIONATI_TOP5.items():
-            for stag in STAGIONI_5_ANNI:
-                url = f"https://www.football-data.co.uk/mmz4281/{stag}/{lega}.csv"
+    @st.cache_data(ttl=3600)
+    def scarica_storico_calcio_5anni():
+        stagioni = ["2122", "2223", "2324", "2425", "2526", "2627"]
+        righe = []
+        for nome_camp, cod_camp in CAMPIONATI_MAP.items():
+            for stg in stagioni:
+                url = f"https://www.football-data.co.uk/mmz4281/{stg}/{cod_camp}.csv"
                 try:
-                    resp = requests.get(url, headers=headers, timeout=10)
-                    if resp.status_code != 200 or len(resp.text) < 100:
-                        continue
-                    from io import StringIO
-                    df_raw = pd.read_csv(StringIO(resp.text), on_bad_lines="skip")
+                    df_raw = pd.read_csv(url, encoding="latin1")
                     if not {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(df_raw.columns):
                         continue
+                    df_raw = df_raw.dropna(subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]).copy()
+                    df_raw["DataObj"] = pd.to_datetime(df_raw["Date"], dayfirst=True, errors="coerce")
+                    df_raw = df_raw.dropna(subset=["DataObj"])
 
-                    has_avg = {"AvgH", "AvgD", "AvgA"}.issubset(df_raw.columns)
-                    has_b365 = {"B365H", "B365D", "B365A"}.issubset(df_raw.columns)
+                    for _, r in df_raw.iterrows():
+                        hg = int(r["FTHG"])
+                        ag = int(r["FTAG"])
+                        ris_casa = f"{hg}:{ag}"
+                        ris_trasf = f"{ag}:{hg}"
 
-                    for _, row in df_raw.iterrows():
-                        if pd.isna(row["FTHG"]) or pd.isna(row["FTAG"]) or pd.isna(row["Date"]):
-                            continue
-                        dt_parsed = pd.to_datetime(str(row["Date"]).strip(), dayfirst=True, errors="coerce")
-                        if pd.isna(dt_parsed):
-                            continue
-                        hg = int(row["FTHG"])
-                        ag = int(row["FTAG"])
-                        home_t = str(row["HomeTeam"]).strip()
-                        away_t = str(row["AwayTeam"]).strip()
+                        avg_h = float(r["AvgH"]) if "AvgH" in r and pd.notna(r["AvgH"]) else (float(r["B365H"]) if "B365H" in r and pd.notna(r["B365H"]) else 2.20)
+                        avg_d = float(r["AvgD"]) if "AvgD" in r and pd.notna(r["AvgD"]) else (float(r["B365D"]) if "B365D" in r and pd.notna(r["B365D"]) else 3.40)
+                        avg_a = float(r["AvgA"]) if "AvgA" in r and pd.notna(r["AvgA"]) else (float(r["B365A"]) if "B365A" in r and pd.notna(r["B365A"]) else 3.20)
 
-                        if has_avg and pd.notna(row.get("AvgH")):
-                            avg_h, avg_d, avg_a = row["AvgH"], row["AvgD"], row["AvgA"]
-                        elif has_b365 and pd.notna(row.get("B365H")):
-                            avg_h, avg_d, avg_a = row["B365H"], row["B365D"], row["B365A"]
-                        else:
-                            avg_h, avg_d, avg_a = 2.20, 3.40, 3.20
-
-                        # Vista lato Squadra di Casa
-                        records.append({
-                            "Data_dt": dt_parsed.date(),
-                            "Data": dt_parsed.strftime("%d/%m/%y"),
-                            "Anno": dt_parsed.year,
+                        # Record lato squadra di casa
+                        righe.append({
+                            "DataObj": r["DataObj"],
+                            "Data": r["DataObj"].strftime("%d/%m/%y"),
+                            "Anno": r["DataObj"].year,
                             "Campionato": nome_camp,
-                            "Squadra": home_t,
-                            "Avversario": away_t,
-                            "Dove": "Casa",
-                            "Partita": f"{home_t} - {away_t}",
-                            "Risultato_Squadra": f"{hg}:{ag}",
-                            "Punteggio_Reale": f"{hg}:{ag}",
-                            "AvgH": avg_h,
-                            "AvgD": avg_d,
-                            "AvgA": avg_a
+                            "Squadra": str(r["HomeTeam"]).strip(),
+                            "Avversario": str(r["AwayTeam"]).strip(),
+                            "Campo": "Casa",
+                            "Risultato_Match": f"{hg}:{ag}",
+                            "Risultato_Squadra": ris_casa,
+                            "Quota_1X2_Squadra": avg_h,
+                            "Quota_X": avg_d,
+                            "Quota_Opp": avg_a
                         })
-
-                        # Vista lato Squadra in Trasferta
-                        records.append({
-                            "Data_dt": dt_parsed.date(),
-                            "Data": dt_parsed.strftime("%d/%m/%y"),
-                            "Anno": dt_parsed.year,
+                        # Record lato squadra in trasferta (prospettiva squadra: GolFatti:GolSubiti)
+                        righe.append({
+                            "DataObj": r["DataObj"],
+                            "Data": r["DataObj"].strftime("%d/%m/%y"),
+                            "Anno": r["DataObj"].year,
                             "Campionato": nome_camp,
-                            "Squadra": away_t,
-                            "Avversario": home_t,
-                            "Dove": "Trasferta",
-                            "Partita": f"{home_t} - {away_t}",
-                            "Risultato_Squadra": f"{ag}:{hg}",
-                            "Punteggio_Reale": f"{hg}:{ag}",
-                            "AvgH": avg_h,
-                            "AvgD": avg_d,
-                            "AvgA": avg_a
+                            "Squadra": str(r["AwayTeam"]).strip(),
+                            "Avversario": str(r["HomeTeam"]).strip(),
+                            "Campo": "Trasferta",
+                            "Risultato_Match": f"{hg}:{ag}",
+                            "Risultato_Squadra": ris_trasf,
+                            "Quota_1X2_Squadra": avg_a,
+                            "Quota_X": avg_d,
+                            "Quota_Opp": avg_h
                         })
                 except Exception:
                     continue
-        if not records:
+        if not righe:
             return pd.DataFrame()
-        df_all = pd.DataFrame(records)
-        df_all = df_all.sort_values("Data_dt", ascending=False).reset_index(drop=True)
-        return df_all
+        df_tot = pd.DataFrame(righe).sort_values("DataObj").reset_index(drop=True)
+        return df_tot
 
-    with st.spinner("Caricamento storico 2021–2026 di tutte le squadre di Italia, Inghilterra, Spagna, Germania e Francia..."):
-        df_calcio = carica_storico_top5()
+    def calcola_quota_bookmaker_reale(row, esito):
+        base = QUOTE_BASE_EXACT[esito]
+        q_sq = max(1.15, float(row["Quota_1X2_Squadra"]))
+        q_x = max(2.20, float(row["Quota_X"]))
+        q_op = max(1.15, float(row["Quota_Opp"]))
+        if esito in ("2:1", "3:1", "3:2"):
+            fattore = np.clip(q_sq / 2.15, 0.65, 2.20)
+        elif esito in ("1:2", "1:3", "2:3"):
+            fattore = np.clip(q_op / 3.10, 0.65, 2.20)
+        else:
+            fattore = np.clip(q_x / 3.40, 0.75, 1.65)
+        return round(base * fattore, 2)
+
+    with st.spinner("Caricamento storico 2021–2026 dei Top 5 Campionati Europei..."):
+        df_calcio = scarica_storico_calcio_5anni()
 
     if df_calcio.empty:
-        st.error("Impossibile scaricare i dati storici dei campionati al momento. Riprova tra poco con 'Aggiorna Live'.")
+        st.error("Impossibile scaricare i dati storici in questo momento. Riprova tra qualche istante.")
     else:
-        min_dt = df_calcio["Data_dt"].min()
-        max_dt = df_calcio["Data_dt"].max()
-
-        st.markdown("#### 🗓️ Filtro Calendario (gg/mm/aa) & Campionati")
-        f_col1, f_col2, f_col3, f_col4 = st.columns([1.4, 1, 1, 1.4])
-
-        periodo_rapido = f_col1.selectbox(
-            "Intervallo rapido",
-            [
-                "Tutto lo storico (2021–2026)",
-                "Solo Anno 2026",
-                "Solo Anno 2025",
-                "Ultimi 12 Mesi",
-                "Calendario Personalizzato"
-            ],
-            index=0
-        )
-
-        if periodo_rapido == "Solo Anno 2026":
-            default_dal = max(min_dt, date(2026, 1, 1))
-            default_al = min(max_dt, date(2026, 12, 31))
-        elif periodo_rapido == "Solo Anno 2025":
-            default_dal = max(min_dt, date(2025, 1, 1))
-            default_al = min(max_dt, date(2025, 12, 31))
-        elif periodo_rapido == "Ultimi 12 Mesi":
-            default_dal = max(min_dt, max_dt - timedelta(days=365))
-            default_al = max_dt
-        else:
-            default_dal = min_dt
-            default_al = max_dt
-
-        data_dal = f_col2.date_input(
-            "Dal (gg/mm/aa)",
-            value=default_dal,
-            min_value=min_dt,
-            max_value=max_dt,
-            format="DD/MM/YYYY"
-        )
-        data_al = f_col3.date_input(
-            "Al (gg/mm/aa)",
-            value=default_al,
-            min_value=min_dt,
-            max_value=max_dt,
-            format="DD/MM/YYYY"
-        )
-
-        campionati_scelti = f_col4.multiselect(
-            "Campionati",
-            options=list(CAMPIONATI_TOP5.keys()),
-            default=list(CAMPIONATI_TOP5.keys())
-        )
-
-        # Filtro squadre dinamico in base ai campionati scelti
-        df_camp_filtrato = df_calcio[df_calcio["Campionato"].isin(campionati_scelti)] if campionati_scelti else df_calcio
-        elenco_squadre = sorted(df_camp_filtrato["Squadra"].unique().tolist())
-
-        s_col1, s_col2, s_col3 = st.columns([2.2, 1, 1.2])
-        seleziona_tutte = s_col2.checkbox("Tutte le squadre", value=False)
-        if seleziona_tutte:
-            squadre_scelte = elenco_squadre
-            s_col1.info(f"Selezionate tutte le **{len(squadre_scelte)}** squadre dei campionati scelti.")
-        else:
-            default_sq = [s for s in ["Inter", "Juventus", "Milan", "Napoli", "Arsenal", "Liverpool", "Man City", "Real Madrid", "Barcelona", "Bayern Munich", "Paris SG"] if s in elenco_squadre]
-            if not default_sq and elenco_squadre:
-                default_sq = elenco_squadre[:5]
-            squadre_scelte = s_col1.multiselect(
-                "Squadre selezionate (puoi aggiungerne quante vuoi)",
-                options=elenco_squadre,
-                default=default_sq
+        # 1. Filtri Campionato & Squadre
+        f_col1, f_col2 = st.columns([1, 2])
+        with f_col1:
+            camp_scelti = st.multiselect(
+                "Campionati (Top 5 Europa)",
+                options=list(CAMPIONATI_MAP.keys()),
+                default=list(CAMPIONATI_MAP.keys())
             )
+        df_camp = df_calcio[df_calcio["Campionato"].isin(camp_scelti)] if camp_scelti else df_calcio
+        tutte_le_squadre = sorted(df_camp["Squadra"].unique().tolist())
 
-        dove_scelto = s_col3.selectbox("Campo di gioco", ["Tutte (Casa + Trasferta)", "Solo Casa", "Solo Trasferta"])
+        with f_col2:
+            tutte_flag = st.checkbox("Seleziona TUTTE le squadre dei campionati scelti", value=False)
+            if tutte_flag:
+                squadre_scelte = tutte_le_squadre
+                st.caption(f"Selezionate tutte le **{len(squadre_scelte)}** squadre disponibili.")
+            else:
+                default_sq = [s for s in ["Inter", "Man City", "Real Madrid", "Bayern Munich", "Paris SG"] if s in tutte_le_squadre]
+                if not default_sq and tutte_le_squadre:
+                    default_sq = tutte_le_squadre[:5]
+                squadre_scelte = st.multiselect(
+                    "Squadre da analizzare",
+                    options=tutte_le_squadre,
+                    default=default_sq
+                )
 
-        st.markdown("#### 🎯 Flag Risultati Esatti da Giocare (lato squadra selezionata)")
-        risultati_lista = ["2:1", "1:2", "3:1", "1:3", "1:1", "2:2", "2:3", "3:2"]
+        # 2. Filtri Calendario stile gg/mm/aa
+        st.markdown("#### 📅 Filtro Periodo (Calendario gg/mm/aa)")
+        cal_c1, cal_c2, cal_c3 = st.columns([2, 1, 1])
+        min_d = df_calcio["DataObj"].min().date()
+        max_d = df_calcio["DataObj"].max().date()
+
+        with cal_c1:
+            preset_data = st.selectbox(
+                "Selezione rapida periodo",
+                ["Tutto lo storico (2021–2026)", "Solo Anno 2026", "Solo Anno 2025", "Ultimi 12 Mesi", "Intervallo Personalizzato"],
+                index=0
+            )
+        if preset_data == "Solo Anno 2026":
+            d_start_def = max(min_d, date(2026, 1, 1))
+            d_end_def = max_d
+        elif preset_data == "Solo Anno 2025":
+            d_start_def = max(min_d, date(2025, 1, 1))
+            d_end_def = min(max_d, date(2025, 12, 31))
+        elif preset_data == "Ultimi 12 Mesi":
+            d_start_def = max(min_d, max_d - timedelta(days=365))
+            d_end_def = max_d
+        else:
+            d_start_def = min_d
+            d_end_def = max_d
+
+        with cal_c2:
+            data_dal = st.date_input("Dal (gg/mm/aa)", value=d_start_def, min_value=min_d, max_value=max_d, format="DD/MM/YYYY")
+        with cal_c3:
+            data_al = st.date_input("Al (gg/mm/aa)", value=d_end_def, min_value=min_d, max_value=max_d, format="DD/MM/YYYY")
+
+        # 3. Flag (Checkbox) Risultati Esatti
+        st.markdown("#### 🎯 Risultati Esatti da Monitorare e Simulare (Flag)")
         flag_cols = st.columns(8)
         risultati_attivi = []
-        for idx, ris in enumerate(risultati_lista):
-            default_chk = True if ris == "2:1" else False
-            if flag_cols[idx].checkbox(f"{ris}", value=default_chk, key=f"chk_top5_{ris}"):
-                risultati_attivi.append(ris)
+        for idx_r, ris_code in enumerate(RISULTATI_TARGET):
+            with flag_cols[idx_r]:
+                checked = st.checkbox(ris_code, value=(ris_code in ["2:1", "1:2", "1:1"]), key=f"flg_{ris_code}")
+                if checked:
+                    risultati_attivi.append(ris_code)
 
-        st.markdown("#### 💰 Impostazione Budget Simulazione (Minimo 5,00 € per Squadra)")
-        b_col1, b_col2 = st.columns([1.2, 2.8])
-        budget_per_squadra = b_col1.number_input(
-            "Budget per singola squadra (€)",
-            min_value=5.0,
-            max_value=10000.0,
-            value=5.0,
-            step=5.0,
-            format="%.2f"
-        )
-        num_squadre_attive = len(squadre_scelte)
-        budget_totale_simulazione = round(budget_per_squadra * num_squadre_attive, 2)
-        b_col2.info(
-            f"Con **{num_squadre_attive} squadre** selezionate e **{budget_per_squadra:.2f} €** a squadra, "
-            f"il budget complessivo ripartito sulle giocate del periodo è pari a **{budget_totale_simulazione:,.2f} €**."
-        )
-
-        # Filtraggio finale
-        mask = (
-            (df_calcio["Data_dt"] >= data_dal) &
-            (df_calcio["Data_dt"] <= data_al) &
-            (df_calcio["Campionato"].isin(campionati_scelti)) &
-            (df_calcio["Squadra"].isin(squadre_scelte))
-        )
-        if dove_scelto == "Solo Casa":
-            mask = mask & (df_calcio["Dove"] == "Casa")
-        elif dove_scelto == "Solo Trasferta":
-            mask = mask & (df_calcio["Dove"] == "Trasferta")
-
-        df_filtrato = df_calcio[mask].sort_values(["Data_dt", "Squadra"], ascending=[True, True]).reset_index(drop=True)
-
-        if df_filtrato.empty:
-            st.warning("Nessuna partita trovata con i filtri selezionati.")
-        elif not risultati_attivi:
-            st.warning("Spunta almeno uno dei risultati esatti (es. 2:1) per avviare la simulazione.")
-        else:
-            # Calcolo simulazione per squadra (budget_per_squadra ripartito equamente sulle partite della singola squadra)
-            partite_per_sq = df_filtrato.groupby("Squadra")["Data"].count().to_dict()
-
-            vincite_list = []
-            puntate_list = []
-            quote_applicate_list = []
-            esiti_list = []
-            netto_list = []
-
-            for _, row in df_filtrato.iterrows():
-                sq = row["Squadra"]
-                n_part_sq = partite_per_sq.get(sq, 1)
-                puntata_match = budget_per_squadra / n_part_sq
-                puntata_singolo_segno = puntata_match / len(risultati_attivi)
-
-                ris_sq = row["Risultato_Squadra"]
-                is_home = (row["Dove"] == "Casa")
-
-                quote_segni = [
-                    calcola_quota_bookmaker_reale(r, is_home, row["AvgH"], row["AvgD"], row["AvgA"])
-                    for r in risultati_attivi
-                ]
-                quota_media_match = float(np.mean(quote_segni))
-
-                if ris_sq in risultati_attivi:
-                    quota_vincente = calcola_quota_bookmaker_reale(ris_sq, is_home, row["AvgH"], row["AvgD"], row["AvgA"])
-                    vincita = puntata_singolo_segno * quota_vincente
-                    esito = f"✅ PRESO ({ris_sq} @ {quota_vincente:.2f})"
-                else:
-                    vincita = 0.0
-                    esito = "❌ Perso"
-
-                puntate_list.append(round(puntata_match, 4))
-                vincite_list.append(round(vincita, 4))
-                quote_applicate_list.append(round(quota_media_match, 2))
-                esiti_list.append(esito)
-                netto_list.append(round(vincita - puntata_match, 4))
-
-            df_filtrato["Puntata (€)"] = puntate_list
-            df_filtrato["Quota Media Bookmaker"] = quote_applicate_list
-            df_filtrato["Vincita (€)"] = vincite_list
-            df_filtrato["Netto (€)"] = netto_list
-            df_filtrato["Esito"] = esiti_list
-            df_filtrato["Saldo Cumulato (€)"] = budget_totale_simulazione + df_filtrato["Netto (€)"].cumsum()
-
-            tot_partite = len(df_filtrato)
-            tot_prese = int(df_filtrato["Risultato_Squadra"].isin(risultati_attivi).sum())
-            freq_pct = (tot_prese / tot_partite * 100) if tot_partite > 0 else 0.0
-            quota_media_reale = float(df_filtrato["Quota Media Bookmaker"].mean())
-
-            incasso_totale = float(df_filtrato["Vincita (€)"].sum())
-            saldo_finale = float(df_filtrato["Saldo Cumulato (€)"].iloc[-1])
-            utile_netto = saldo_finale - budget_totale_simulazione
-            roi_pct = (utile_netto / budget_totale_simulazione * 100) if budget_totale_simulazione > 0 else 0.0
-
-            st.divider()
-            c1, c2, c3, c4, c5 = st.columns(5)
-            c1.metric("⚽ Partite Analizzate", f"{tot_partite}", f"{num_squadre_attive} squadre")
-            c2.metric("🎯 Risultati Presi", f"{tot_prese} / {tot_partite}", f"Frequenza: {freq_pct:.2f}%")
-            c3.metric("📊 Quota Media Bookmaker", f"{quota_media_reale:.2f}x", f"Min €{budget_per_squadra:.2f}/sq")
-            c4.metric("💶 Saldo Finale (da €{:,.2f})".format(budget_totale_simulazione), f"€ {saldo_finale:,.2f}", f"{utile_netto:+.2f} €")
-            c5.metric("📈 ROI Simulazione", f"{roi_pct:+.2f}%", f"Incasso lordo: € {incasso_totale:,.2f}")
-
-            # Grafico andamento saldo
-            fig_calcio = go.Figure()
-            fig_calcio.add_trace(go.Scatter(
-                x=list(range(1, tot_partite + 1)),
-                y=df_filtrato["Saldo Cumulato (€)"],
-                mode="lines",
-                name="Saldo (€)",
-                line=dict(color="#00CC96" if utile_netto >= 0 else "#EF553B", width=2.5),
-                fill="tozeroy",
-                fillcolor="rgba(0, 204, 150, 0.10)" if utile_netto >= 0 else "rgba(239, 85, 59, 0.10)"
-            ))
-            fig_calcio.add_hline(y=budget_totale_simulazione, line_dash="dash", line_color="gray", annotation_text=f"Capitale Iniziale (€{budget_totale_simulazione:,.2f})")
-            fig_calcio.update_layout(
-                height=310,
-                margin=dict(l=10, r=10, t=25, b=20),
-                xaxis_title="Numero Partita (ordine cronologico)",
-                yaxis_title="Saldo Portafoglio (€)"
+        # 4. Budget minimo 5 € a squadra
+        st.markdown("#### 💶 Simulazione Scommesse con Quote Medie Reali Bookmaker")
+        sim_c1, sim_c2 = st.columns([1, 2])
+        with sim_c1:
+            euro_per_squadra = st.number_input(
+                "Budget per singola squadra (€ — min. 5,00 €)",
+                min_value=5.0,
+                value=5.0,
+                step=5.0
             )
-            st.plotly_chart(fig_calcio, use_container_width=True)
 
-            # Classifica rendimento per singola squadra
-            st.markdown("#### 🏆 Rendimento per Singola Squadra (Budget €{:.2f} / squadra)".format(budget_per_squadra))
-            df_rank = df_filtrato.groupby(["Squadra", "Campionato"]).agg(
-                Partite=("Data", "count"),
-                Presi=("Esito", lambda s: sum("✅" in x for x in s)),
-                Quota_Media=("Quota Media Bookmaker", "mean"),
-                Incasso_Lordo=("Vincita (€)", "sum"),
-                Netto=("Netto (€)", "sum")
-            ).reset_index()
-            df_rank["Frequenza %"] = (df_rank["Presi"] / df_rank["Partite"] * 100).round(2)
-            df_rank["ROI %"] = (df_rank["Netto"] / budget_per_squadra * 100).round(2)
-            df_rank["Quota_Media"] = df_rank["Quota_Media"].round(2)
-            df_rank["Incasso_Lordo"] = df_rank["Incasso_Lordo"].round(2)
-            df_rank["Netto"] = df_rank["Netto"].round(2)
-            df_rank = df_rank.sort_values("Netto", ascending=False).reset_index(drop=True)
-            st.dataframe(df_rank, use_container_width=True, hide_index=True)
+        if not squadre_scelte:
+            st.warning("Seleziona almeno una squadra per visualizzare lo storico, i ritardi e la simulazione.")
+        elif not risultati_attivi:
+            st.warning("Spunta almeno un flag tra i risultati esatti (es. 2:1, 1:2, 1:1).")
+        else:
+            df_filtrato = df_camp[
+                (df_camp["Squadra"].isin(squadre_scelte)) &
+                (df_camp["DataObj"].dt.date >= data_dal) &
+                (df_camp["DataObj"].dt.date <= data_al)
+            ].sort_values("DataObj").reset_index(drop=True)
 
-            # Tabella riepilogo per Anno (2021 - 2026)
-            st.markdown("#### 📅 Riepilogo per Anno (2021 – 2026)")
-            df_anni = df_filtrato.groupby("Anno").agg(
-                Partite=("Data", "count"),
-                Risultati_Presi=("Esito", lambda s: sum("✅" in x for x in s)),
-                Quota_Media=("Quota Media Bookmaker", "mean"),
-                Scommesso=("Puntata (€)", "sum"),
-                Incasso=("Vincita (€)", "sum"),
-                Netto=("Netto (€)", "sum")
-            ).reset_index()
-            df_anni["Frequenza %"] = (df_anni["Risultati_Presi"] / df_anni["Partite"] * 100).round(2)
-            df_anni["Quota_Media"] = df_anni["Quota_Media"].round(2)
-            df_anni["Scommesso"] = df_anni["Scommesso"].round(2)
-            df_anni["Incasso"] = df_anni["Incasso"].round(2)
-            df_anni["Netto"] = df_anni["Netto"].round(2)
-            st.dataframe(df_anni, use_container_width=True, hide_index=True)
+            if df_filtrato.empty:
+                st.info("Nessuna partita trovata nell'intervallo calendario selezionato.")
+            else:
+                # --------------------------------------------------------------
+                # NUOVA SEZIONE: ANALISI RITARDI ATTUALI, RITARDI MAX E FREQUENZE (5 ANNI)
+                # --------------------------------------------------------------
+                st.divider()
+                st.subheader("⏱️ Tabella Ritardi Attuali, Ritardi Storici Max & Frequenze (Ultimi 5 Anni)")
+                st.caption("Il **Ritardo Attuale** indica quante partite consecutive della squadra (o del filtro) sono trascorse senza che uscisse quel risultato esatto.")
 
-            # Dettaglio storico partite
-            st.markdown("#### 📋 Storico Dettagliato Partite (gg/mm/aa)")
-            df_show = df_filtrato[[
-                "Data", "Campionato", "Squadra", "Dove", "Partita",
-                "Risultato_Squadra", "Quota Media Bookmaker", "Puntata (€)", "Vincita (€)", "Esito"
-            ]].iloc[::-1]
-            st.dataframe(df_show, use_container_width=True, hide_index=True)
+                righe_ritardi = []
+                for sq in squadre_scelte:
+                    df_sq = df_filtrato[df_filtrato["Squadra"] == sq].sort_values("DataObj").reset_index(drop=True)
+                    tot_sq = len(df_sq)
+                    if tot_sq == 0:
+                        continue
+                    for esito in risultati_attivi:
+                        uscito_mask = (df_sq["Risultato_Squadra"] == esito).tolist()
+                        uscite_tot = sum(uscito_mask)
+                        freq_pct = (uscite_tot / tot_sq) * 100.0
+
+                        # Calcolo ritardo attuale (dall'ultima partita giocata all'indietro)
+                        rit_attuale = 0
+                        ultima_data = "Mai nel periodo"
+                        for idx_m in range(tot_sq - 1, -1, -1):
+                            if uscito_mask[idx_m]:
+                                ultima_data = df_sq.loc[idx_m, "Data"]
+                                break
+                            rit_attuale += 1
+
+                        # Calcolo ritardo massimo storico nel periodo
+                        rit_max = 0
+                        corr = 0
+                        for flag_u in uscito_mask:
+                            if flag_u:
+                                if corr > rit_max:
+                                    rit_max = corr
+                                corr = 0
+                            else:
+                                corr += 1
+                        if corr > rit_max:
+                            rit_max = corr
+
+                        rit_medio = round(tot_sq / uscite_tot, 1) if uscite_tot > 0 else float(tot_sq)
+                        indice_ritardo = round(rit_attuale / rit_medio, 2) if rit_medio > 0 else 0.0
+
+                        righe_ritardi.append({
+                            "Squadra": sq,
+                            "Campionato": df_sq["Campionato"].iloc[-1],
+                            "Risultato": esito,
+                            "Partite": tot_sq,
+                            "Uscite (5 Anni)": uscite_tot,
+                            "Frequenza %": round(freq_pct, 1),
+                            "Ritardo Attuale": rit_attuale,
+                            "Ritardo Max": rit_max,
+                            "Ritardo Medio": rit_medio,
+                            "Indice Pressione (Att/Med)": indice_ritardo,
+                            "Ultima Uscita": ultima_data
+                        })
+
+                df_ritardi = pd.DataFrame(righe_ritardi).sort_values(
+                    by=["Ritardo Attuale", "Indice Pressione (Att/Med)"], ascending=[False, False]
+                )
+
+                # Evidenzia i Top Ritardatari assoluti in 3 metriche rapide
+                if not df_ritardi.empty:
+                    top_r1 = df_ritardi.iloc[0]
+                    top_pressione = df_ritardi.sort_values("Indice Pressione (Att/Med)", ascending=False).iloc[0]
+                    top_freq = df_ritardi.sort_values("Frequenza %", ascending=False).iloc[0]
+
+                    rc1, rc2, rc3 = st.columns(3)
+                    rc1.metric(
+                        f"🔥 Maggiore Ritardo Attuale ({top_r1['Risultato']})",
+                        f"{top_r1['Squadra']} — {top_r1['Ritardo Attuale']} turni",
+                        f"Max storico: {top_r1['Ritardo Max']} | Ultima: {top_r1['Ultima Uscita']}"
+                    )
+                    rc2.metric(
+                        f"⚡ Pressione Statistica Max ({top_pressione['Risultato']})",
+                        f"{top_pressione['Squadra']} ({top_pressione['Indice Pressione (Att/Med)']}x)",
+                        f"Attuale: {top_pressione['Ritardo Attuale']} vs Medio: {top_pressione['Ritardo Medio']}"
+                    )
+                    rc3.metric(
+                        f"🎯 Più Frequente ({top_freq['Risultato']})",
+                        f"{top_freq['Squadra']} — {top_freq['Frequenza %']}%",
+                        f"{top_freq['Uscite (5 Anni)']} su {top_freq['Partite']} partite"
+                    )
+
+                    st.dataframe(df_ritardi, use_container_width=True, hide_index=True)
+
+                    # Grafico barre dei Top 15 Ritardi Attuali vs Ritardo Max
+                    df_top_graf = df_ritardi.head(15).copy()
+                    df_top_graf["Etichetta"] = df_top_graf["Squadra"] + " (" + df_top_graf["Risultato"] + ")"
+                    fig_rit = go.Figure()
+                    fig_rit.add_trace(go.Bar(
+                        x=df_top_graf["Etichetta"],
+                        y=df_top_graf["Ritardo Attuale"],
+                        name="Ritardo Attuale (partite)",
+                        marker_color="#EF553B"
+                    ))
+                    fig_rit.add_trace(go.Bar(
+                        x=df_top_graf["Etichetta"],
+                        y=df_top_graf["Ritardo Max"],
+                        name="Ritardo Massimo Storico",
+                        marker_color="#636EFA",
+                        opacity=0.55
+                    ))
+                    fig_rit.update_layout(
+                        barmode="group",
+                        height=320,
+                        margin=dict(l=10, r=10, t=25, b=30),
+                        yaxis_title="Partite consecutive senza uscita"
+                    )
+                    st.plotly_chart(fig_rit, use_container_width=True)
+
+                # --------------------------------------------------------------
+                # RIEPILOGO PER ANNO (2021 - 2026) DEI VARI RISULTATI ESATTI
+                # --------------------------------------------------------------
+                st.divider()
+                st.subheader("📊 Distribuzione Risultati Esatti per Singolo Anno (2021–2026)")
+                df_filtrato["Centrato"] = df_filtrato["Risultato_Squadra"].isin(risultati_attivi)
+
+                pivot_anni = pd.crosstab(
+                    df_filtrato["Anno"],
+                    df_filtrato["Risultato_Squadra"]
+                )
+                for r_code in RISULTATI_TARGET:
+                    if r_code not in pivot_anni.columns:
+                        pivot_anni[r_code] = 0
+                pivot_anni = pivot_anni[RISULTATI_TARGET].copy()
+                pivot_anni["Totale Partite"] = df_filtrato.groupby("Anno")["Data"].count()
+                pivot_anni["Uscite Flag Attivi"] = df_filtrato.groupby("Anno")["Centrato"].sum()
+                pivot_anni["Frequenza Flag %"] = ((pivot_anni["Uscite Flag Attivi"] / pivot_anni["Totale Partite"]) * 100.0).round(1)
+                st.dataframe(pivot_anni.reset_index(), use_container_width=True, hide_index=True)
+
+                # --------------------------------------------------------------
+                # SIMULAZIONE ECONOMICA CON BUDGET MINIMO 5€ A SQUADRA
+                # --------------------------------------------------------------
+                st.divider()
+                st.subheader("💰 Risultato Simulazione Scommesse (Quote Medie Reali Bookmaker)")
+
+                budget_totale = euro_per_squadra * len(squadre_scelte)
+                num_flag = len(risultati_attivi)
+
+                riepilogo_squadre = []
+                storico_giocate = []
+
+                for sq in squadre_scelte:
+                    df_sq = df_filtrato[df_filtrato["Squadra"] == sq].sort_values("DataObj")
+                    if df_sq.empty:
+                        continue
+                    puntata_per_match = euro_per_squadra / len(df_sq)
+                    puntata_per_esito = puntata_per_match / num_flag
+                    incasso_sq = 0.0
+                    vinte_sq = 0
+
+                    for _, m_row in df_sq.iterrows():
+                        ris_reale = m_row["Risultato_Squadra"]
+                        vincita_match = 0.0
+                        quota_vincente = 0.0
+                        if ris_reale in risultati_attivi:
+                            quota_vincente = calcola_quota_bookmaker_reale(m_row, ris_reale)
+                            vincita_match = puntata_per_esito * quota_vincente
+                            incasso_sq += vincita_match
+                            vinte_sq += 1
+
+                        storico_giocate.append({
+                            "Data": m_row["Data"],
+                            "DataObj": m_row["DataObj"],
+                            "Campionato": m_row["Campionato"],
+                            "Squadra": sq,
+                            "Avversario": m_row["Avversario"],
+                            "Campo": m_row["Campo"],
+                            "Esito Reale": ris_reale,
+                            "Centrato": "✅ SÌ" if vincita_match > 0 else "❌ NO",
+                            "Quota Bookmaker": quota_vincente if vincita_match > 0 else "-",
+                            "Puntata (€)": round(puntata_per_match, 3),
+                            "Incasso (€)": round(vincita_match, 2),
+                            "Netto Match (€)": round(vincita_match - puntata_per_match, 3)
+                        })
+
+                    netto_sq = incasso_sq - euro_per_squadra
+                    roi_sq = (netto_sq / euro_per_squadra) * 100.0
+                    riepilogo_squadre.append({
+                        "Squadra": sq,
+                        "Campionato": df_sq["Campionato"].iloc[-1],
+                        "Partite": len(df_sq),
+                        "Esiti Centrati": vinte_sq,
+                        "Budget Scommesso (€)": round(euro_per_squadra, 2),
+                        "Incasso Lordo (€)": round(incasso_sq, 2),
+                        "Utile / Perdita (€)": round(netto_sq, 2),
+                        "ROI %": round(roi_sq, 1)
+                    })
+
+                df_riep_sq = pd.DataFrame(riepilogo_squadre).sort_values("Utile / Perdita (€)", ascending=False)
+                df_giocate = pd.DataFrame(storico_giocate).sort_values("DataObj")
+
+                incasso_totale = df_riep_sq["Incasso Lordo (€)"].sum()
+                utile_totale = incasso_totale - budget_totale
+                roi_totale = (utile_totale / budget_totale) * 100.0 if budget_totale > 0 else 0.0
+                quote_vinte = [float(x) for x in df_giocate["Quota Bookmaker"] if x != "-"]
+                quota_media_vinta = np.mean(quote_vinte) if quote_vinte else 0.0
+
+                with sim_c2:
+                    st.info(
+                        f"**Budget Totale Simulato:** €{budget_totale:,.2f} ({len(squadre_scelte)} squadre × €{euro_per_squadra:,.2f}) | "
+                        f"**Quota Media Centrata:** {quota_media_vinta:.2f}"
+                    )
+
+                sk1, sk2, sk3, sk4 = st.columns(4)
+                sk1.metric("Totale Scommesso", f"€{budget_totale:,.2f}", f"{len(df_giocate)} partite")
+                sk2.metric("Incasso Lordo", f"€{incasso_totale:,.2f}", f"{len(quote_vinte)} esiti presi")
+                sk3.metric("Utile / Perdita Netta", f"€{utile_totale:+,.2f}", f"ROI: {roi_totale:+.1f}%")
+                sk4.metric("Frequenza Uscita Flag", f"{(len(quote_vinte)/len(df_giocate)*100):.1f}%", f"Media quota: {quota_media_vinta:.2f}")
+
+                # Curva andamento cassa nel tempo
+                df_giocate["Saldo Progressivo (€)"] = budget_totale + df_giocate["Netto Match (€)"].cumsum()
+                fig_cassa = go.Figure()
+                fig_cassa.add_trace(go.Scatter(
+                    x=df_giocate["DataObj"],
+                    y=df_giocate["Saldo Progressivo (€)"],
+                    mode="lines",
+                    name="Saldo Cassa (€)",
+                    line=dict(color="#00CC96", width=2)
+                ))
+                fig_cassa.add_hline(y=budget_totale, line_dash="dash", line_color="gray", annotation_text="Budget Iniziale")
+                fig_cassa.update_layout(height=280, margin=dict(l=10, r=10, t=20, b=20), yaxis_title="Saldo (€)")
+                st.plotly_chart(fig_cassa, use_container_width=True)
+
+                st.markdown("#### 🏆 Classifica Rendimento per Squadra")
+                st.dataframe(df_riep_sq, use_container_width=True, hide_index=True)
+
+                with st.expander("📋 Dettaglio Completo Partite e Risultati (gg/mm/aa)"):
+                    st.dataframe(
+                        df_giocate.drop(columns=["DataObj"]).iloc[::-1],
+                        use_container_width=True,
+                        hide_index=True
+                    )
