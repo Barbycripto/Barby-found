@@ -1,15 +1,19 @@
+import io
 import json
 import os
 from datetime import datetime, timezone
 import ccxt
-import yfinance as yf
-import pandas as pd
 import numpy as np
+import pandas as pd
 import requests
+import yfinance as yf
 from statsmodels.tsa.stattools import coint
 
 WALLET_FILE = "paper_wallet.json"
 
+# ==========================================
+# CONFIGURAZIONE MULTI-MERCATO (80 COPPIE) + BTC SCALPER 1000
+# ==========================================
 COPPIE_CRYPTO = [
     ("BTC/USDT", "ETH/USDT"), ("BTC/USDT", "SOL/USDT"), ("BTC/USDT", "AVAX/USDT"), ("BTC/USDT", "ADA/USDT"),
     ("ETH/USDT", "SOL/USDT"), ("ETH/USDT", "AVAX/USDT"), ("ETH/USDT", "DOT/USDT"), ("ETH/USDT", "ADA/USDT"),
@@ -27,7 +31,7 @@ COPPIE_FOREX = [
     ("GBPUSD=X", "USDCHF=X"), ("AUDUSD=X", "EURUSD=X"), ("NZDUSD=X", "EURUSD=X"), ("USDCAD=X", "USDCHF=X"),
     ("CADJPY=X", "USDJPY=X"), ("CHFJPY=X", "EURJPY=X"), ("EURAUD=X", "GBPAUD=X"), ("EURNZD=X", "GBPNZD=X"),
     ("EURCAD=X", "GBPCAD=X"), ("AUDCAD=X", "NZDCAD=X"), ("AUDCHF=X", "NZDCHF=X"), ("GBPCHF=X", "USDCHF=X"),
-    ("EURSEK=X", "EURNOK=X"), ("USDSEK=X", "USDNOK=X"), ("USDMXN=X", "USDCAD=X"), ("USDSGD=X", "USDJPY=X"),
+    ("EURSEK=X", "EURNOK=X"), ("USDSEK=X", "USDNOK=X"), ("USDMXN=X", "USDCAD=X"), ("USDSGD=X", "EURUSD=X"),
     ("EURSGD=X", "EURUSD=X"), ("GBPSGD=X", "GBPUSD=X"), ("AUDSGD=X", "AUDUSD=X"), ("NZDSGD=X", "NZDUSD=X"),
     ("CADCHF=X", "USDCHF=X"), ("GBPAUD=X", "AUDUSD=X"), ("EURJPY=X", "USDCHF=X"), ("GBPUSD=X", "AUDUSD=X")
 ]
@@ -47,11 +51,14 @@ ALLOCAZIONE_TRADE = 0.16
 MAX_POSIZIONI = 4
 VOLUME_MINIMO_CRYPTO = 5_000_000
 
+# Parametri Scalper BTC 1000 Operazioni (+0,10%)
 BTC_LOTTO_USD = 500.0
 BTC_MAX_LOTTI = 8
-BTC_TARGET_PCT = 0.0010
-BTC_STEP_CALO = 0.0010
+BTC_TARGET_PCT = 0.0010   # +0,10% vendita
+BTC_STEP_CALO = 0.0010    # -0,10% acquisto su calo
+BTC_OBIETTIVO_OPS = 1000
 
+# Parametri Alert Calcio 2-1
 SOGLIA_INDICE_CALCIO = 1.80
 CAMPIONATI_CALCIO = {
     "Serie A": ("I1", "serie-a"),
@@ -64,13 +71,17 @@ STAGIONI_CALCIO = ["2627", "2526", "2425", "2324", "2223", "2122"]
 
 
 def invia_telegram(messaggio):
-    token = os.getenv("TELEGRAM_BOT_TOKEN")
-    chat_id = os.getenv("TELEGRAM_CHAT_ID")
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         return
     try:
         url = f"https://api.telegram.org/bot{token}/sendMessage"
-        requests.post(url, json={"chat_id": chat_id, "text": messaggio, "parse_mode": "Markdown"}, timeout=8)
+        requests.post(
+            url,
+            json={"chat_id": chat_id, "text": messaggio, "parse_mode": "Markdown"},
+            timeout=10,
+        )
     except Exception:
         pass
 
@@ -99,7 +110,7 @@ def carica_wallet():
         "btc_scalp_lotti": [],
         "btc_scalp_completate": 0,
         "btc_scalp_pnl": 0.0,
-        "ultimo_alert_calcio": "",
+        "ultimo_alert_calcio_data": "",
         "log": [],
         "ultimo_aggiornamento": ""
     }
@@ -135,7 +146,7 @@ def aggiungi_log(wallet, msg):
 
 def controlla_alert_calcio(wallet):
     oggi_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    if wallet.get("ultimo_alert_calcio") == oggi_str:
+    if wallet.get("ultimo_alert_calcio_data") == oggi_str:
         return
 
     segnali = []
@@ -144,53 +155,60 @@ def controlla_alert_calcio(wallet):
         for stg in STAGIONI_CALCIO:
             url = f"https://www.football-data.co.uk/mmz4281/{stg}/{codice}.csv"
             try:
-                d = pd.read_csv(url, encoding="latin1")
-                if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d.columns):
-                    d = d[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
-                    d["Stagione"] = f"20{stg[:2]}/{stg[2:]}"
-                    d["Data_dt"] = pd.to_datetime(d["Date"], dayfirst=True, errors="coerce")
-                    frames.append(d)
+                resp = requests.get(url, timeout=12)
+                if resp.status_code == 200:
+                    d = pd.read_csv(io.StringIO(resp.text), encoding="latin1")
+                    if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d.columns):
+                        d = d[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
+                        d["Stagione"] = f"20{stg[:2]}/{stg[2:]}"
+                        frames.append(d)
             except Exception:
                 continue
 
-        for o_url in [
-            f"https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/2026-27/{slug}/results.csv",
-            f"https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/{slug}.csv",
-        ]:
-            try:
-                df_live = pd.read_csv(o_url)
-                df_live = df_live.rename(columns={
-                    "date": "Date", "home_team": "HomeTeam", "away_team": "AwayTeam",
-                    "home_score": "FTHG", "away_score": "FTAG",
-                    "Home": "HomeTeam", "Away": "AwayTeam", "HG": "FTHG", "AG": "FTAG"
-                })
-                if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(df_live.columns):
-                    df_live = df_live[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
-                    df_live["Stagione"] = "2026/27"
-                    df_live["Data_dt"] = pd.to_datetime(df_live["Date"], errors="coerce")
-                    frames.append(df_live)
-                    break
-            except Exception:
-                continue
+        url_daily = f"https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/2026-2027/{slug}/results.csv"
+        try:
+            resp_d = requests.get(url_daily, timeout=12)
+            if resp_d.status_code == 200:
+                d_live = pd.read_csv(io.StringIO(resp_d.text))
+                col_map = {}
+                for c in d_live.columns:
+                    cl = c.lower()
+                    if cl in ["date", "match_date"]:
+                        col_map[c] = "Date"
+                    elif cl in ["hometeam", "home_team", "home"]:
+                        col_map[c] = "HomeTeam"
+                    elif cl in ["awayteam", "away_team", "away"]:
+                        col_map[c] = "AwayTeam"
+                    elif cl in ["fthg", "home_goals", "home_score"]:
+                        col_map[c] = "FTHG"
+                    elif cl in ["ftag", "away_goals", "away_score"]:
+                        col_map[c] = "FTAG"
+                d_live = d_live.rename(columns=col_map)
+                if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d_live.columns):
+                    d_live = d_live[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
+                    d_live["Stagione"] = "2026/27"
+                    frames.append(d_live)
+        except Exception:
+            pass
 
         if not frames:
             continue
 
-        tot = pd.concat(frames, ignore_index=True).dropna(subset=["Data_dt"]).sort_values("Data_dt")
-        tot = tot.drop_duplicates(subset=["Data_dt", "HomeTeam", "AwayTeam"], keep="first").reset_index(drop=True)
+        tot = pd.concat(frames, ignore_index=True)
+        tot["Data_dt"] = pd.to_datetime(tot["Date"], dayfirst=True, format="mixed", errors="coerce")
+        tot = tot.dropna(subset=["Data_dt"])
+        tot["Date"] = tot["Data_dt"].dt.strftime("%d/%m/%Y")
+        tot = tot.drop_duplicates(subset=["Date", "HomeTeam", "AwayTeam"], keep="first")
+        tot = tot.sort_values("Data_dt").reset_index(drop=True)
+
         squadre_attuali = sorted(tot[tot["Stagione"] == "2026/27"]["HomeTeam"].unique().tolist())
-
-        miglior_sq = None
-        miglior_indice = 0.0
-        miglior_ritardo = 0
-
         for sq in squadre_attuali:
-            p_sq = tot[(tot["HomeTeam"] == sq) | (tot["AwayTeam"] == sq)].reset_index(drop=True)
-            if len(p_sq) < 30:
+            partite_sq = tot[(tot["HomeTeam"] == sq) | (tot["AwayTeam"] == sq)].reset_index(drop=True)
+            if len(partite_sq) < 30:
                 continue
             ritardo = 0
             ritardi_storici = []
-            for _, r in p_sq.iterrows():
+            for _, r in partite_sq.iterrows():
                 hg, ag = int(r["FTHG"]), int(r["FTAG"])
                 in_casa = r["HomeTeam"] == sq
                 vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
@@ -199,26 +217,27 @@ def controlla_alert_calcio(wallet):
                     ritardo = 0
                 else:
                     ritardo += 1
-            rit_medio = np.mean(ritardi_storici) if ritardi_storici else len(p_sq)
-            indice = ritardo / rit_medio if rit_medio > 0 else 0
-            if indice >= SOGLIA_INDICE_CALCIO and indice > miglior_indice:
-                miglior_indice = indice
-                miglior_sq = sq
-                miglior_ritardo = ritardo
 
-        if miglior_sq:
-            segnali.append(f"• *{nome_camp}*: *{miglior_sq}* (Ritardo: {miglior_ritardo} partite, Indice: {miglior_indice:.2f}x)")
+            rit_medio = np.mean(ritardi_storici) if ritardi_storici else len(partite_sq)
+            indice = round(ritardo / rit_medio, 2) if rit_medio > 0 else 0
+            if indice >= SOGLIA_INDICE_CALCIO:
+                segnali.append((indice, nome_camp, sq, ritardo, round(rit_medio, 1)))
 
-    wallet["ultimo_alert_calcio"] = oggi_str
     if segnali:
-        msg = "⚽ *Alert Ritardo 2-1 (Aggiornamento 24h)*\n\n" + "\n".join(segnali)
+        segnali.sort(reverse=True)
+        righe = [
+            f"• *{sq}* ({camp}): ritardo *{rit}* gare (media {med}, indice *{idx}x*)"
+            for idx, camp, sq, rit, med in segnali[:5]
+        ]
+        msg = "⚽ *ALERT CALCIO 2-1 (Storico 2021–Oggi)*\n" + "\n".join(righe)
         invia_telegram(msg)
-        aggiungi_log(wallet, f"⚽ Alert Calcio 24h inviato ({len(segnali)} campionati)")
+        aggiungi_log(wallet, f"⚽ Alert Calcio inviato: {segnali[0][2]} ({segnali[0][0]}x)")
+
+    wallet["ultimo_alert_calcio_data"] = oggi_str
 
 
 def esegui_ciclo():
     wallet = carica_wallet()
-    controlla_alert_calcio(wallet)
     livello_vip, comm_attuale, soglia_ingresso = get_livello_vip(wallet["volume_scambiato_usd"])
 
     exchange = ccxt.bybit({"enableRateLimit": True})
@@ -228,6 +247,9 @@ def esegui_ciclo():
     except Exception as e:
         aggiungi_log(wallet, f"⚠️ Avviso connessione Bybit: {str(e)[:60]}")
 
+    # ==========================================
+    # MODULO A: SCALPER BTC 1.000 OPERAZIONI (+0,10%)
+    # ==========================================
     try:
         ohlcv_btc_1m = exchange.fetch_ohlcv("BTC/USDT", timeframe="1m", limit=20)
         if ohlcv_btc_1m:
@@ -237,7 +259,7 @@ def esegui_ciclo():
 
             lotti_rimasti = []
             vendite_eseguite = 0
-            pnl_ciclo = 0.0
+            pnl_ciclo_btc = 0.0
             for lotto in wallet["btc_scalp_lotti"]:
                 target_sell = lotto["prezzo_vendita"]
                 if max_recente >= target_sell or prezzo_btc_attuale >= target_sell:
@@ -251,7 +273,7 @@ def esegui_ciclo():
                     wallet["btc_scalp_completate"] += 1
                     wallet["btc_scalp_pnl"] = round(wallet["btc_scalp_pnl"] + pnl_lotto, 4)
                     vendite_eseguite += 1
-                    pnl_ciclo += pnl_lotto
+                    pnl_ciclo_btc += pnl_lotto
 
                     wallet["storico_chiusi"].insert(0, {
                         "Coppia": "BTC/USDT (Scalp +0.10%)",
@@ -266,7 +288,10 @@ def esegui_ciclo():
 
             wallet["btc_scalp_lotti"] = lotti_rimasti
             if vendite_eseguite > 0:
-                msg_btc = f"⚡ *BTC SCALP*: Chiusi {vendite_eseguite} lotti (+${pnl_ciclo:.2f}) | Tot: {wallet['btc_scalp_completate']}/1000"
+                msg_btc = (
+                    f"⚡ *BTC SCALP +0,10%*: Chiusi {vendite_eseguite} lotti "
+                    f"(PnL ciclo: *${pnl_ciclo_btc:+.2f}*) | Totale: *{wallet['btc_scalp_completate']}/1000*"
+                )
                 aggiungi_log(wallet, msg_btc.replace("*", ""))
                 invia_telegram(msg_btc)
 
@@ -300,6 +325,9 @@ def esegui_ciclo():
     except Exception as e:
         aggiungi_log(wallet, f"⚠️ Errore modulo BTC Scalper: {str(e)[:60]}")
 
+    # ==========================================
+    # MODULO B: PAIRS TRADING MULTI-MERCATO (80 COPPIE)
+    # ==========================================
     cache_crypto = {}
     cache_yf = {}
 
@@ -324,14 +352,10 @@ def esegui_ciclo():
 
     pendenti_rimasti = []
     for ordine in wallet["ordini_pendenti"]:
-        cicli_attesa = ordine.get("cicli_attesa", 0) + 1
         try:
             df_a = get_serie(ordine["simbolo_a"], ordine["mercato"])
             df_b = get_serie(ordine["simbolo_b"], ordine["mercato"])
             if df_a is None or df_b is None:
-                if cicli_attesa < 4:
-                    ordine["cicli_attesa"] = cicli_attesa
-                    pendenti_rimasti.append(ordine)
                 continue
             min_a, max_a = float(df_a["l"].iloc[-2:].min()), float(df_a["h"].iloc[-2:].max())
             min_b, max_b = float(df_b["l"].iloc[-2:].min()), float(df_b["h"].iloc[-2:].max())
@@ -347,18 +371,17 @@ def esegui_ciclo():
                     wallet["volume_scambiato_usd"] += costo_tot
                     ordine["commissioni_pagate"] = comm
                     ordine["data_apertura"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
-                    ordine.pop("cicli_attesa", None)
                     wallet["posizioni_aperte"].append(ordine)
-                    msg_es = f"✅ *ESEGUITO* [{ordine['mercato']}] {ordine['coppia']} ({ordine['direzione']})"
-                    aggiungi_log(wallet, msg_es.replace("*", ""))
-                    invia_telegram(msg_es)
-            elif cicli_attesa < 4:
-                ordine["cicli_attesa"] = cicli_attesa
-                pendenti_rimasti.append(ordine)
+                    msg_open = f"✅ *ESEGUITO PAIRS* [{ordine['mercato']}] {ordine['coppia']} ({ordine['direzione']}, Z={ordine['z_ingresso']})"
+                    aggiungi_log(wallet, msg_open.replace("*", ""))
+                    invia_telegram(msg_open)
+            else:
+                cicli = ordine.get("cicli_attesa", 0) + 1
+                if cicli < 4:
+                    ordine["cicli_attesa"] = cicli
+                    pendenti_rimasti.append(ordine)
         except Exception:
-            if cicli_attesa < 4:
-                ordine["cicli_attesa"] = cicli_attesa
-                pendenti_rimasti.append(ordine)
+            pass
     wallet["ordini_pendenti"] = pendenti_rimasti
 
     ancora_aperte = []
@@ -413,9 +436,9 @@ def esegui_ciclo():
                     "Rendimento %": round((pnl_netto / valore_tot) * 100, 2),
                     "Chiusura": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
                 })
-                msg_ch = f"💰 *CHIUSO* {pos['coppia']} [{motivo}]: *{pnl_netto:+.2f}$*"
-                aggiungi_log(wallet, msg_ch.replace("*", ""))
-                invia_telegram(msg_ch)
+                msg_close = f"💰 *CHIUSO PAIRS* {pos['coppia']} [{motivo}]: *${pnl_netto:+.2f}*"
+                aggiungi_log(wallet, msg_close.replace("*", ""))
+                invia_telegram(msg_close)
             else:
                 ancora_aperte.append(pos)
         except Exception:
@@ -428,7 +451,7 @@ def esegui_ciclo():
         [(a, b, "COMMODITY") for a, b in COPPIE_COMMODITIES]
     )
 
-    coppie_attive = {p["coppia"] for p in wallet["posizioni_aperte"]} | {o["coppia"] for o in wallet["ordini_pendenti"]}
+    coppie_attive = {p["coppia"] for p in wallet["posizioni_aperte"]} | {p["coppia"] for p in wallet["ordini_pendenti"]}
     cointegrate_trovate = 0
 
     for sym_a, sym_b, mercato in tutte_coppie:
@@ -491,8 +514,8 @@ def esegui_ciclo():
                     "lato_b": "BUY",
                     "prezzo_limite_a": lim_a,
                     "prezzo_limite_b": lim_b,
-                    "qty_a": round(valore_gamba / lim_a, 6),
-                    "qty_b": round(valore_gamba / lim_b, 6),
+                    "qty_a": valore_gamba / lim_a,
+                    "qty_b": valore_gamba / lim_b,
                     "valore_usd": valore_gamba,
                     "z_ingresso": round(z, 2),
                     "cicli_attesa": 0
@@ -511,8 +534,8 @@ def esegui_ciclo():
                     "lato_b": "SELL",
                     "prezzo_limite_a": lim_a,
                     "prezzo_limite_b": lim_b,
-                    "qty_a": round(valore_gamba / lim_a, 6),
-                    "qty_b": round(valore_gamba / lim_b, 6),
+                    "qty_a": valore_gamba / lim_a,
+                    "qty_b": valore_gamba / lim_b,
                     "valore_usd": valore_gamba,
                     "z_ingresso": round(z, 2),
                     "cicli_attesa": 0
@@ -520,6 +543,11 @@ def esegui_ciclo():
                 aggiungi_log(wallet, f"📌 ORDINE [{mercato}] {nome_coppia} (Z={z:.2f}, p={p_val:.3f})")
         except Exception:
             continue
+
+    # ==========================================
+    # MODULO C: MONITORAGGIO CALCIO 2-1 (1 VOLTA AL GIORNO)
+    # ==========================================
+    controlla_alert_calcio(wallet)
 
     livello_vip, comm_attuale, _ = get_livello_vip(wallet["volume_scambiato_usd"])
     aggiungi_log(
