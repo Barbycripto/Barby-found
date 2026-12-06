@@ -198,9 +198,9 @@ with tab1:
     else:
         st.caption("Nessuna operazione ancora chiusa.")
 
-    st.subheader("🧾 Ultimi Log del Bot")
-    for riga in wallet.get("log", [])[:15]:
-        st.text(riga)
+st.subheader("📜 Ultimi Log del Bot")
+for riga in [r for r in wallet.get("log", []) if "bybit" not in r.lower()]:
+    st.text(riga)
 
 with tab2:
     st.subheader("🧪 Backtest Storico su Singola Coppia")
