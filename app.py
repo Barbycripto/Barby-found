@@ -96,10 +96,12 @@ def carica_wallet():
         "capitale_disponibile": 10000.0,
         "profit_vault": 0.0,
         "profitto_btc": 0.0,
+        "profitto_grid": 0.0,
         "commissioni_totali": 0.0,
         "volume_totale": 0.0,
         "data_avvio": datetime.utcnow().strftime("%Y-%m-%d"),
         "btc_lotti": [],
+        "grid_lotti": [],
         "posizioni_aperte": [],
         "ordini_limite": [],
         "storico_chiusi": [],
@@ -249,31 +251,38 @@ def esegui_backtest_coppia(sa, sb, periodo="1y", finestra=30, z_in=1.15, z_out=0
 tab1, tab2, tab3 = st.tabs(["📡 Portafoglio Bot Live", "🧪 Laboratorio & Backtest", "⚽ Analisi Storica Calcio (2021–2026)"])
 
 # ==============================================================================
-# TAB 1: PORTAFOGLIO BOT LIVE (OBIETTIVO >= 35% ANNUO)
+# TAB 1: PORTAFOGLIO BOT LIVE (MULTI-ASSET GRID BTC + ETH + SOL)
 # ==============================================================================
 with tab1:
     col_act1, col_act2 = st.columns([3, 1])
     with col_act1:
-        st.caption("Strategia Buy/Sell ad alta rotazione: BTC Grid Multi-Lotto (-1,5% Grid / +1,3% Target, Fee 0,20%) + Pairs Trading rapido (|Z| >= 1.15) -> Obiettivo >= +35% annuo.")
+        st.caption(
+            "Strategia Realistica: Grid Multi-Lotto BTC (-1,5% / +1,3%), ETH (-1,8% / +1,5%), SOL (-2,2% / +1,8%) "
+            "+ Pairs Trading (|Z| >= 1.15, Fee 0,20%) -> Obiettivo >= +35% annuo."
+        )
     with col_act2:
         if st.button("⚡ Esegui Ciclo Buy/Sell Ora", type="primary", use_container_width=True):
             if auto_trader is not None:
-                with st.spinner("Esecuzione acquisti e vendite live in corso..."):
+                with st.spinner("Esecuzione acquisti e vendite live su BTC, ETH, SOL e Pairs..."):
                     auto_trader.esegui_ciclo()
                     w_agg = carica_wallet()
-                    sincronizza_wallet_su_github(w_agg, "Ciclo Buy/Sell manuale da App")
+                    sincronizza_wallet_su_github(w_agg, "Ciclo Buy/Sell BTC+ETH+SOL da App")
                 st.success("Ciclo Buy/Sell completato e sincronizzato!")
                 st.rerun()
             else:
                 st.warning("Modulo auto_trader non trovato nella cartella.")
 
     wallet = carica_wallet()
-    val_btc = sum(float(l.get("costo_usd", 1000.0)) for l in wallet.get("btc_lotti", []))
+    lotti_grid = wallet.get("grid_lotti", [])
+    if not lotti_grid and wallet.get("btc_lotti"):
+        lotti_grid = wallet.get("btc_lotti", [])
+
+    val_grid = sum(float(l.get("costo_usd", 0)) for l in lotti_grid)
     val_coppie = sum(float(p.get("allocazione", 0)) for p in wallet.get("posizioni_aperte", []))
     cap_disp = float(wallet.get("capitale_disponibile", 10000.0))
     vault = float(wallet.get("profit_vault", 0.0))
     cap_ini = float(wallet.get("capitale_iniziale", 10000.0))
-    patrimonio_tot = cap_disp + vault + val_btc + val_coppie
+    patrimonio_tot = cap_disp + vault + val_grid + val_coppie
     utile_tot = patrimonio_tot - cap_ini
     rend_pct = (utile_tot / cap_ini) * 100.0 if cap_ini > 0 else 0.0
 
@@ -286,18 +295,18 @@ with tab1:
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("💰 Patrimonio Totale", f"${patrimonio_tot:,.2f}", f"{utile_tot:+,.2f} ({rend_pct:+.2f}%)")
-    c2.metric("🏦 Cassaforte Profitti", f"${vault:,.2f}", "100% Utili Netti Isolati")
+    c2.metric("🏦 Cassaforte Profitti", f"${vault:,.2f}", "100% Utili Isolati")
     c3.metric("🎯 Target +35% Annuo", "+$3,500.00 / anno", f"Run-Rate: {run_rate_annuo:+.1f}%")
-    c4.metric("💼 Capitale Libero", f"${cap_disp:,.2f}", f"In uso: ${val_btc + val_coppie:,.2f}")
+    c4.metric("💼 Capitale Libero", f"${cap_disp:,.2f}", f"In uso: ${val_grid + val_coppie:,.2f}")
     c5.metric("🧾 Fee (0,20%) / Vol", f"${wallet.get('commissioni_totali', 0):,.2f}", f"Vol: ${wallet.get('volume_totale', 0):,.0f}")
 
     st.divider()
-    st.subheader("₿ Strategia Continua BTC Grid Multi-Lotto (-1,5% Grid / +1,3% Target, Fee 0,20%)")
-    lotti = wallet.get("btc_lotti", [])
-    if lotti:
-        st.dataframe(pd.DataFrame(lotti), use_container_width=True, hide_index=True)
+    st.subheader("⚡ Strategia Continua Grid Multi-Lotto: BTC (-1,5% / +1,3%) · ETH (-1,8% / +1,5%) · SOL (-2,2% / +1,8%)")
+    if lotti_grid:
+        df_lotti = pd.DataFrame(lotti_grid)
+        st.dataframe(df_lotti, use_container_width=True, hide_index=True)
     else:
-        st.info("Nessun lotto BTC attivo al momento — clicca su '⚡ Esegui Ciclo Buy/Sell Ora' per aprire il primo lotto della griglia.")
+        st.info("Nessun lotto Grid attivo al momento — clicca su '⚡ Esegui Ciclo Buy/Sell Ora' per aprire i lotti su BTC, ETH e SOL.")
 
     st.divider()
     col_g1, col_g2 = st.columns(2)
