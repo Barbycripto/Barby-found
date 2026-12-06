@@ -1,10 +1,12 @@
 {
   "capitale_iniziale": 10000.0,
-  "liquidita": 10000.0,
+  "liquidita": 9499.5,
   "ordini_pendenti": [],
   "posizioni_aperte": [],
   "storico_chiusi": [],
   "log": [
+    "[06/12 01:32] Scan 80 coppie: 5 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
+    "[06/12 01:32] \ud83d\udfe2 ACQUISTO BTC @ $43,694.90 -> Target @ $43,738.59",
     "[06/12 01:20] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
     "[06/12 01:20] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
     "[06/12 01:20] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
@@ -22,9 +24,18 @@
     "[05/12 23:35] Scansione 80 coppie (32 Crypto + 32 Forex + 16 Comm): 3 cointegrate, nessun Z > 1.75",
     "[05/12 22:45] Scansione 8 coppie (15m) completata: nessun Z-Score > 1.75"
   ],
-  "ultimo_aggiornamento": "2026-12-06 01:20 UTC",
-  "volume_scambiato_usd": 0.0,
-  "btc_scalp_lotti": [],
+  "ultimo_aggiornamento": "2026-12-06 01:32 UTC",
+  "volume_scambiato_usd": 500.0,
+  "btc_scalp_lotti": [
+    {
+      "prezzo_acquisto": 43694.9,
+      "prezzo_vendita": 43738.59,
+      "qty_btc": 0.011443,
+      "valore_usd": 500.0,
+      "comm_acq": 0.5,
+      "ora": "01:32 UTC"
+    }
+  ],
   "btc_scalp_completate": 0,
   "btc_scalp_pnl": 0.0,
   "ultimo_alert_calcio": "2026-12-06",
