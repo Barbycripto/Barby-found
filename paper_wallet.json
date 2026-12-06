@@ -2,29 +2,43 @@
   "capitale_iniziale": 10000.0,
   "liquidita": 9499.5,
   "ordini_pendenti": [],
-  "posizioni_aperte": [],
+  "posizioni_aperte": [
+    {
+      "asset_a": "CL=F",
+      "asset_b": "BZ=F",
+      "tipo": "yf",
+      "lato": "LONG_SPREAD",
+      "z_ingresso": -2.19,
+      "pvalue": 0.0147,
+      "allocazione": 1000.0,
+      "aperto_il": "06/12 02:39"
+    }
+  ],
   "storico_chiusi": [],
   "log": [
+    "[06/12 02:39] Scan 80 coppie: 12 coint. | BTC Lotti: 1/3 | Cassaforte: $0.00 | VIP: Base (0.100%)",
+    "[06/12 02:39] 📈 Nuova Posizione CL=F/BZ=F (LONG_SPREAD, Z=-2.19, WR=100%)",
+    "[06/12 02:38] 🟢 ACQUISTO BTC LIVE @ €40,533.30 -> Target Vendita @ €41,533.30",
     "[06/12 01:32] Scan 80 coppie: 5 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
-    "[06/12 01:32] \ud83d\udfe2 ACQUISTO BTC @ $43,694.90 -> Target @ $43,738.59",
+    "[06/12 01:32] 🟢 ACQUISTO BTC @ $43,694.90 -> Target @ $43,738.59",
     "[06/12 01:20] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
-    "[06/12 01:20] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
-    "[06/12 01:20] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[06/12 01:20] ⚠️ Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[06/12 01:20] ⚠️ Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
     "[06/12 01:08] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
-    "[06/12 01:08] \u26bd Alert Calcio inviato: Frosinone (16.89x)",
-    "[06/12 01:08] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
-    "[06/12 01:08] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[06/12 01:08] ⚽ Alert Calcio inviato: Frosinone (16.89x)",
+    "[06/12 01:08] ⚠️ Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[06/12 01:08] ⚠️ Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
     "[06/12 00:33] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
-    "[06/12 00:33] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
-    "[06/12 00:33] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
-    "[06/12 00:33] \u26bd Alert Calcio 24h inviato (4 campionati)",
+    "[06/12 00:33] ⚠️ Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[06/12 00:33] ⚠️ Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[06/12 00:33] ⚽ Alert Calcio 24h inviato (4 campionati)",
     "[05/12 23:53] Scan 80 coppie: 4 coint. | BTC Scalp: 0/1000 | VIP: Base (0.100%)",
-    "[05/12 23:53] \u26a0\ufe0f Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
-    "[05/12 23:53] \u26a0\ufe0f Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[05/12 23:53] ⚠️ Errore modulo BTC Scalper: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
+    "[05/12 23:53] ⚠️ Avviso connessione Bybit: bybit GET https://api.bybit.com/v5/market/instruments-info?c",
     "[05/12 23:35] Scansione 80 coppie (32 Crypto + 32 Forex + 16 Comm): 3 cointegrate, nessun Z > 1.75",
     "[05/12 22:45] Scansione 8 coppie (15m) completata: nessun Z-Score > 1.75"
   ],
-  "ultimo_aggiornamento": "2026-12-06 01:32 UTC",
+  "ultimo_aggiornamento": "2026-12-06 02:39:55 UTC",
   "volume_scambiato_usd": 500.0,
   "btc_scalp_lotti": [
     {
@@ -39,5 +53,30 @@
   "btc_scalp_completate": 0,
   "btc_scalp_pnl": 0.0,
   "ultimo_alert_calcio": "2026-12-06",
-  "ultimo_alert_calcio_data": "2026-12-06"
+  "ultimo_alert_calcio_data": "2026-12-06",
+  "capitale_disponibile": 8000.0,
+  "profit_vault": 0.0,
+  "volume_totale_30g": 1000.0,
+  "fee_totali_pagate": 1.0,
+  "ordini_limite_attivi": [],
+  "btc_lotti": [
+    {
+      "simbolo": "BTC/EUR",
+      "valuta": "€",
+      "entry_price": 40533.3,
+      "target_price": 41533.3,
+      "qty": 0.02464640184736994,
+      "costo_usd": 1000.0,
+      "aperto_il": "06/12 02:38"
+    }
+  ],
+  "btc_profitto_totale": 0.0,
+  "btc_trade_chiusi": 0,
+  "coppie_custom": [],
+  "storico_equity": [
+    {
+      "ts": "06/12 02:39",
+      "equity": 9999.0
+    }
+  ]
 }
