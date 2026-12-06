@@ -23,12 +23,10 @@ with col_top2:
 
 WALLET_FILE = "paper_wallet.json"
 
-CAMPIONATI_TOP5 = {
+CAMPIONATI_TOP3 = {
     "Italia (Serie A)": "I1",
-    "Inghilterra (Premier League)": "E0",
     "Spagna (La Liga)": "SP1",
-    "Germania (Bundesliga)": "D1",
-    "Francia (Ligue 1)": "F1",
+    "Inghilterra (Premier League)": "E0",
 }
 
 STAGIONI_5_ANNI = ["2122", "2223", "2324", "2425", "2526", "2627"]
@@ -201,6 +199,9 @@ def esegui_backtest_coppia(sa, sb, periodo="1y", finestra=30, z_in=1.5, z_out=0.
 
 tab1, tab2, tab3 = st.tabs(["📡 Portafoglio Bot Live", "🧪 Laboratorio & Backtest", "⚽ Analisi Storica Calcio (2021–2026)"])
 
+# ==============================================================================
+# TAB 1: PORTAFOGLIO BOT LIVE
+# ==============================================================================
 with tab1:
     wallet = carica_wallet()
     val_btc = sum(l.get("costo_usd", 0) for l in wallet.get("btc_lotti", []))
@@ -314,6 +315,9 @@ with tab1:
         st.text(riga)
 
 
+# ==============================================================================
+# TAB 2: LABORATORIO & BACKTEST (CON AUTO-ATTIVAZIONE)
+# ==============================================================================
 with tab2:
     st.subheader("🧪 Laboratorio & Backtest Pairs Trading (con Auto-Attivazione)")
 
@@ -436,10 +440,13 @@ with tab2:
                     st.plotly_chart(fig_z, use_container_width=True)
 
 
+# ==============================================================================
+# TAB 3: ANALISI STORICA CALCIO TOP 3 CAMPIONATI (ITALIA, SPAGNA, INGHILTERRA)
+# ==============================================================================
 @st.cache_data(ttl=3600)
-def carica_dati_top5_campionati():
+def carica_dati_top3_campionati():
     righe = []
-    for nome_camp, cod_lega in CAMPIONATI_TOP5.items():
+    for nome_camp, cod_lega in CAMPIONATI_TOP3.items():
         for stag in STAGIONI_5_ANNI:
             url = f"https://www.football-data.co.uk/mmz4281/{stag}/{cod_lega}.csv"
             try:
@@ -518,8 +525,8 @@ def calcola_quota_risultato_esatto(row, ris_target):
 
 
 with tab3:
-    st.subheader("⚽ Storico Top 5 Campionati (2021–2026), Ritardi & Progressione Fibonacci")
-    df_calcio = carica_dati_top5_campionati()
+    st.subheader("⚽ Storico Calcio: Italia, Spagna e Inghilterra (2021–2026)")
+    df_calcio = carica_dati_top3_campionati()
 
     if df_calcio.empty:
         st.warning("Impossibile scaricare i dati storici al momento. Riprova tra qualche secondo.")
@@ -527,8 +534,8 @@ with tab3:
         f1, f2 = st.columns([1, 2])
         camp_scelti = f1.multiselect(
             "Campionati",
-            options=list(CAMPIONATI_TOP5.keys()),
-            default=list(CAMPIONATI_TOP5.keys()),
+            options=list(CAMPIONATI_TOP3.keys()),
+            default=list(CAMPIONATI_TOP3.keys()),
         )
         df_camp = df_calcio[df_calcio["Campionato"].isin(camp_scelti)]
         tutte_squadre = sorted(df_camp["Squadra"].unique().tolist())
@@ -538,7 +545,7 @@ with tab3:
             squadre_scelte = tutte_squadre
             f2.caption(f"Selezionate tutte le {len(squadre_scelte)} squadre.")
         else:
-            default_sq = [s for s in ["Inter", "Juventus", "Milan", "Man City", "Arsenal", "Real Madrid", "Barcelona", "Bayern Munich", "Paris SG"] if s in tutte_squadre]
+            default_sq = [s for s in ["Inter", "Juventus", "Milan", "Man City", "Arsenal", "Real Madrid", "Barcelona"] if s in tutte_squadre]
             squadre_scelte = f2.multiselect("Squadre da analizzare", options=tutte_squadre, default=default_sq[:6])
 
         st.markdown("**📅 Filtro Calendario (gg/mm/aa)**")
