@@ -1,6 +1,5 @@
 import json
 import os
-from datetime import datetime
 import ccxt
 import numpy as np
 import pandas as pd
@@ -82,19 +81,13 @@ with tab1:
 
         if aperte or pendenti:
             st.markdown("---")
-            col_op1, col_op2 = st.columns(2)
-            with col_op1:
-                st.subheader(f"📌 Posizioni Pairs Aperte ({len(aperte)})")
-                if aperte:
-                    st.dataframe(pd.DataFrame(aperte)[["mercato", "coppia", "direzione", "valore_usd", "z_ingresso"]], use_container_width=True, hide_index=True)
-                else:
-                    st.info("Nessuna posizione pairs aperta.")
-            with col_op2:
-                st.subheader(f"⏳ Ordini Limite Pendenti ({len(pendenti)})")
-                if pendenti:
-                    st.dataframe(pd.DataFrame(pendenti)[["mercato", "coppia", "direzione", "z_ingresso"]], use_container_width=True, hide_index=True)
-                else:
-                    st.info("Nessun ordine limite in attesa.")
+            st.subheader("📌 Posizioni e Ordini Limite Pairs Trading")
+            if aperte:
+                st.markdown("**Posizioni Aperte**")
+                st.dataframe(pd.DataFrame(aperte), use_container_width=True, hide_index=True)
+            if pendenti:
+                st.markdown("**Ordini Pendenti in Attesa di Esecuzione**")
+                st.dataframe(pd.DataFrame(pendenti), use_container_width=True, hide_index=True)
 
         st.markdown("---")
         st.subheader("🕯️ Monitoraggio Tempo Reale Coppie (Candele 15m)")
@@ -169,11 +162,6 @@ with tab1:
         except Exception as e:
             st.info(f"Caricamento candele in corso... ({e})")
 
-        if chiusi:
-            st.markdown("---")
-            st.subheader("📜 Ultimi Trade Chiusi")
-            st.dataframe(pd.DataFrame(chiusi[:20]), use_container_width=True, hide_index=True)
-
         st.markdown("---")
         st.subheader("📝 Ultimi Log del Bot")
         for riga in logs[:15]:
@@ -211,46 +199,46 @@ with tab2:
 
             pos = 0
             entry_a, entry_b = 0.0, 0.0
-            equity = capitale
+            equity = float(capitale)
             equity_curve = []
-            trades_bt = 0
+            trades = 0
 
             for i in range(len(df_bt)):
-                z_val = z_s.iloc[i]
+                zv = z_s.iloc[i]
                 pa = float(df_bt[ticker1].iloc[i])
                 pb = float(df_bt[ticker2].iloc[i])
-                if pd.notna(z_val):
+                if pd.notna(zv):
                     if pos == 0:
-                        if z_val > soglia_ingresso:
+                        if zv > soglia_ingresso:
                             pos = -1
                             entry_a, entry_b = pa, pb
-                        elif z_val < -soglia_ingresso:
+                        elif zv < -soglia_ingresso:
                             pos = 1
                             entry_a, entry_b = pa, pb
-                    elif pos == -1 and z_val <= soglia_uscita:
+                    elif pos == -1 and zv <= soglia_uscita:
                         ret = ((entry_a - pa) / entry_a + (pb - entry_b) / entry_b) * 0.5
                         equity *= (1 + ret)
                         pos = 0
-                        trades_bt += 1
-                    elif pos == 1 and z_val >= -soglia_uscita:
+                        trades += 1
+                    elif pos == 1 and zv >= -soglia_uscita:
                         ret = ((pa - entry_a) / entry_a + (entry_b - pb) / entry_b) * 0.5
                         equity *= (1 + ret)
                         pos = 0
-                        trades_bt += 1
+                        trades += 1
                 equity_curve.append(equity)
 
-            eq_series = pd.Series(equity_curve)
-            roll_max = eq_series.cummax()
-            drawdown = ((eq_series - roll_max) / roll_max).min() * 100
-            rets = eq_series.pct_change().dropna()
+            eq_ser = pd.Series(equity_curve)
+            roll_max = eq_ser.cummax()
+            drawdown = ((eq_ser - roll_max) / roll_max).min() * 100
+            rets = eq_ser.pct_change().dropna()
             sharpe = (rets.mean() / rets.std() * np.sqrt(252)) if len(rets) > 1 and rets.std() > 0 else 0.0
-            rend_tot = ((equity / capitale) - 1) * 100
+            tot_ret = ((equity / capitale) - 1) * 100
 
             b1, b2, b3, b4 = st.columns(4)
-            b1.metric("Rendimento Netto", f"{rend_tot:+.2f}%", f"${equity:,.2f}")
+            b1.metric("Rendimento Netto", f"{tot_ret:+.2f}%", f"${equity - capitale:+,.2f}")
             b2.metric("Max Drawdown", f"{drawdown:.2f}%")
             b3.metric("Sharpe Ratio", f"{sharpe:.2f}")
-            b4.metric("Operazioni Chiuse", f"{trades_bt}")
+            b4.metric("Operazioni Chiuse", f"{trades}")
 
             fig_z = go.Figure()
             fig_z.add_trace(go.Scatter(x=df_bt.index, y=z_s, mode="lines", name="Z-Score"))
@@ -262,18 +250,14 @@ with tab2:
         st.error(f"Errore backtest: {e}")
 
 with tab3:
-    col_t3_1, col_t3_2 = st.columns([3, 1])
-    with col_t3_1:
+    col_c1, col_c2 = st.columns([3, 1])
+    with col_c1:
         st.subheader("⚽ Monitoraggio Storico 6 Stagioni (2021–2026/27): Risultato Esatto 2-1")
-    with col_t3_2:
-        if st.button("🔄 Aggiorna Dati Calcio Oggi"):
+        st.caption("Auto-aggiornamento automatico ogni 24 ore da Football-Data.co.uk + feed giornaliero Open-Matchday 2026/27.")
+    with col_c2:
+        if st.button("🔄 Forza Aggiornamento Oggi"):
             st.cache_data.clear()
             st.rerun()
-
-    st.caption(
-        "Analisi statistica su dati reali Football-Data.co.uk + feed giornaliero Open-Matchday 2026/27 "
-        "aggiornato ad oggi con individuazione automatica della squadra esatta."
-    )
 
     campionati = {
         "Serie A (Italia)": ("I1", "serie-a"),
@@ -295,20 +279,7 @@ with tab3:
             index=0,
         )
 
-    def stima_quota_2_1(r, in_casa, solo_vittoria):
-        qh = r.get("B365H", r.get("AvgH", np.nan))
-        qa = r.get("B365A", r.get("AvgA", np.nan))
-        if pd.isna(qh) or pd.isna(qa):
-            return 8.5
-        q_team = float(qh) if in_casa else float(qa)
-        q_opp = float(qa) if in_casa else float(qh)
-        q_21 = round(np.clip(5.2 * (q_team ** 0.58), 6.0, 22.0), 2)
-        if solo_vittoria:
-            return q_21
-        q_12 = round(np.clip(5.2 * (q_opp ** 0.58), 6.0, 22.0), 2)
-        return round(1.0 / ((1.0 / q_21) + (1.0 / q_12)), 2)
-
-    @st.cache_data(ttl=1800)
+    @st.cache_data(ttl=86400)  # Auto-aggiornamento automatico ogni 24 ore (86400 secondi)
     def scarica_dati_calcio(codice, slug):
         frames = []
         for stg in stagioni:
@@ -317,60 +288,54 @@ with tab3:
                 d = pd.read_csv(url, encoding="latin1")
                 if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d.columns):
                     cols_keep = ["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]
-                    for c_opt in ["B365H", "B365D", "B365A", "AvgH", "AvgD", "AvgA"]:
-                        if c_opt in d.columns:
-                            cols_keep.append(c_opt)
+                    for c_odd in ["B365H", "B365A", "AvgH", "AvgA"]:
+                        if c_odd in d.columns:
+                            cols_keep.append(c_odd)
                     d = d[cols_keep].dropna(subset=["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"])
                     d["Stagione"] = f"20{stg[:2]}/{stg[2:]}"
+                    d["Data_dt"] = pd.to_datetime(d["Date"], dayfirst=True, errors="coerce")
                     frames.append(d)
             except Exception:
                 continue
 
-        # Integrazione risultati più recenti 2026/27 dal feed giornaliero Open-Matchday
-        url_daily = f"https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/2026-2027/{slug}/results.csv"
-        try:
-            d_live = pd.read_csv(url_daily)
-            col_map = {}
-            for c in d_live.columns:
-                cl = c.lower()
-                if cl in ["date", "match_date"]:
-                    col_map[c] = "Date"
-                elif cl in ["hometeam", "home_team", "home"]:
-                    col_map[c] = "HomeTeam"
-                elif cl in ["awayteam", "away_team", "away"]:
-                    col_map[c] = "AwayTeam"
-                elif cl in ["fthg", "home_goals", "home_score"]:
-                    col_map[c] = "FTHG"
-                elif cl in ["ftag", "away_goals", "away_score"]:
-                    col_map[c] = "FTAG"
-            d_live = d_live.rename(columns=col_map)
-            if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(d_live.columns):
-                d_live = d_live[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
-                d_live["Stagione"] = "2026/27"
-                frames.append(d_live)
-        except Exception:
-            pass
+        # Integrazione partite giocate nelle ultime 24 ore (Open-Matchday 2026/27)
+        open_urls = [
+            f"https://raw.githubusercontent.com/oladeeayo/open-matchday/main/data/2026-27/{slug}/results.csv",
+            f"https://raw.githubusercontent.com/openfootball/football.json/master/2026-27/{slug}.csv",
+        ]
+        for o_url in open_urls:
+            try:
+                df_live = pd.read_csv(o_url)
+                rename_map = {
+                    "date": "Date", "home_team": "HomeTeam", "away_team": "AwayTeam",
+                    "home_score": "FTHG", "away_score": "FTAG",
+                    "Home": "HomeTeam", "Away": "AwayTeam", "HG": "FTHG", "AG": "FTAG"
+                }
+                df_live = df_live.rename(columns=rename_map)
+                if {"Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"}.issubset(df_live.columns):
+                    df_live = df_live[["Date", "HomeTeam", "AwayTeam", "FTHG", "FTAG"]].dropna()
+                    df_live["Stagione"] = "2026/27"
+                    df_live["Data_dt"] = pd.to_datetime(df_live["Date"], errors="coerce")
+                    df_live["Date"] = df_live["Data_dt"].dt.strftime("%d/%m/%Y")
+                    frames.append(df_live)
+                    break
+            except Exception:
+                continue
 
         if not frames:
             return pd.DataFrame()
         tot = pd.concat(frames, ignore_index=True)
-        tot["Data_dt"] = pd.to_datetime(tot["Date"], dayfirst=True, format="mixed", errors="coerce")
-        tot = tot.dropna(subset=["Data_dt"])
-        tot["Date"] = tot["Data_dt"].dt.strftime("%d/%m/%Y")
-        tot = tot.drop_duplicates(subset=["Date", "HomeTeam", "AwayTeam"], keep="first")
-        return tot.sort_values("Data_dt").reset_index(drop=True)
+        tot = tot.dropna(subset=["Data_dt"]).sort_values("Data_dt")
+        tot = tot.drop_duplicates(subset=["Data_dt", "HomeTeam", "AwayTeam"], keep="first")
+        return tot.reset_index(drop=True)
 
     df_calcio = scarica_dati_calcio(codice_camp, slug_open)
 
     if df_calcio.empty:
         st.warning("Impossibile scaricare i dati storici al momento. Riprova tra poco.")
     else:
-        ultima_partita_dt = df_calcio["Data_dt"].max().strftime("%d/%m/%Y")
-        ultima_riga = df_calcio.iloc[-1]
-        st.info(
-            f"📅 Archivio aggiornato al **{ultima_partita_dt}** "
-            f"(Ultimo match in database: **{ultima_riga['HomeTeam']} {int(ultima_riga['FTHG'])}-{int(ultima_riga['FTAG'])} {ultima_riga['AwayTeam']}**)"
-        )
+        ultima_data_str = df_calcio["Data_dt"].max().strftime("%d/%m/%Y")
+        st.caption(f"📅 Ultima partita presente in archivio: **{ultima_data_str}** (Totale partite analizzate: **{len(df_calcio)}** | Ciclo refresh: **24h**)")
 
         squadre_attuali = sorted(df_calcio[df_calcio["Stagione"] == "2026/27"]["HomeTeam"].unique().tolist())
         if not squadre_attuali:
@@ -393,8 +358,7 @@ with tab3:
                 in_casa = r["HomeTeam"] == sq
                 vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
                 qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
-                solo_vitt = tipo_risultato.startswith("2-1 (Vittoria")
-                trovato = vince_2_1 if solo_vitt else qualsiasi_2_1
+                trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
 
                 if trovato:
                     ritardi_storici.append(ritardo)
@@ -403,7 +367,6 @@ with tab3:
                         "Stagione": r["Stagione"],
                         "Partita": f"{r['HomeTeam']} - {r['AwayTeam']}",
                         "Risultato": f"{hg}-{ag}",
-                        "Quota 2-1 Reale": stima_quota_2_1(r, in_casa, solo_vitt),
                         "Partite attese prima": ritardo,
                     })
                     ritardo = 0
@@ -455,9 +418,9 @@ with tab3:
             with cf1:
                 puntata_base = st.number_input("Unità Base Fibonacci (€)", 1.0, 50.0, 2.0, 1.0)
             with cf2:
-                usa_quote_reali = st.checkbox("Usa Quote Reali Bookmaker (CSV)", value=True)
+                quota_media = st.number_input("Quota Media / Fallback 2-1", 5.0, 15.0, 8.5, 0.5)
             with cf3:
-                quota_media = st.number_input("Quota Fallback / Fissa 2-1", 5.0, 15.0, 8.5, 0.5)
+                usa_quote_reali = st.checkbox("Calibra con quote reali bookmaker", value=True)
 
             fib = [1, 1]
             for _ in range(45):
@@ -468,14 +431,19 @@ with tab3:
             esposizione_corrente = 0.0
             passo_max = 0
             saldo_sim = 0.0
-            solo_vitt = tipo_risultato.startswith("2-1 (Vittoria")
 
             for _, r in partite_sq.iterrows():
                 hg, ag = int(r["FTHG"]), int(r["FTAG"])
                 in_casa = r["HomeTeam"] == sq_focus
                 vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
                 qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
-                trovato = vince_2_1 if solo_vitt else qualsiasi_2_1
+                trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
+
+                quota_partita = quota_media
+                if usa_quote_reali:
+                    q_win = r.get("B365H", r.get("AvgH", np.nan)) if in_casa else r.get("B365A", r.get("AvgA", np.nan))
+                    if pd.notna(q_win) and float(q_win) > 1.0:
+                        quota_partita = float(np.clip(float(q_win) * 4.2, 6.5, 16.0))
 
                 puntata = fib[min(passo, len(fib) - 1)] * puntata_base
                 esposizione_corrente += puntata
@@ -485,10 +453,7 @@ with tab3:
                     passo_max = passo + 1
 
                 if trovato:
-                    q_eff = stima_quota_2_1(r, in_casa, solo_vitt) if usa_quote_reali else quota_media
-                    if pd.isna(q_eff):
-                        q_eff = quota_media
-                    vincita_netta = (puntata * q_eff) - esposizione_corrente
+                    vincita_netta = (puntata * quota_partita) - esposizione_corrente
                     saldo_sim += vincita_netta
                     esposizione_corrente = 0.0
                     passo = max(0, passo - 2)
