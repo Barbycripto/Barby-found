@@ -14,7 +14,7 @@ st.title("📈 BarbyFound Quant & Auto-Bot Lab")
 tab1, tab2, tab3 = st.tabs([
     "🤖 Portafoglio Bot Live",
     "📊 Laboratorio & Backtest",
-    "⚽ Analisi Storica 2-1 & Fibonacci",
+    "⚽ Analisi Storica 2-1 & Fibonacci (2021-2026/27)",
 ])
 
 with tab1:
@@ -50,7 +50,7 @@ with tab1:
         var_pct = ((patrimonio_tot / cap_init) - 1) * 100
 
         if vol_tot >= 5_000_000:
-            livello_vip, comm_att = "Istituzionale", "0,0025%"
+            livello_vip, comm_att = "Istituzionale ECN", "0,0025%"
         elif vol_tot >= 1_000_000:
             livello_vip, comm_att = "VIP 3", "0,010%"
         elif vol_tot >= 250_000:
@@ -77,6 +77,18 @@ with tab1:
 
         if btc_lotti:
             st.dataframe(pd.DataFrame(btc_lotti), use_container_width=True, hide_index=True)
+
+        if aperte:
+            st.subheader("📌 Posizioni Pairs Trading Aperte")
+            st.dataframe(pd.DataFrame(aperte), use_container_width=True, hide_index=True)
+
+        if pendenti:
+            st.subheader("⏳ Ordini Limite Pendenti")
+            st.dataframe(pd.DataFrame(pendenti), use_container_width=True, hide_index=True)
+
+        if chiusi:
+            with st.expander("📜 Storico Operazioni Chiuse", expanded=False):
+                st.dataframe(pd.DataFrame(chiusi[:30]), use_container_width=True, hide_index=True)
 
         st.markdown("---")
         st.subheader("🕯️ Monitoraggio Tempo Reale Coppie (Candele 15m)")
@@ -195,8 +207,8 @@ with tab2:
         st.error(f"Errore backtest: {e}")
 
 with tab3:
-    st.subheader("⚽ Monitoraggio Storico 5 Anni: Risultato Esatto 2-1")
-    st.caption("Analisi statistica su 5 stagioni reali di campionato (database Football-Data.co.uk) con simulazione matematica progressione Fibonacci.")
+    st.subheader("⚽ Monitoraggio Storico 6 Stagioni (2021–2026/27): Risultato Esatto 2-1")
+    st.caption("Analisi statistica su dati reali Football-Data.co.uk inclusa la stagione 2026/2027 con individuazione automatica della squadra esatta.")
 
     campionati = {
         "Serie A (Italia)": "I1",
@@ -205,7 +217,7 @@ with tab3:
         "Bundesliga (Germania)": "D1",
         "Ligue 1 (Francia)": "F1",
     }
-    stagioni = ["2526", "2425", "2324", "2223", "2122"]
+    stagioni = ["2627", "2526", "2425", "2324", "2223", "2122"]
 
     col_f1, col_f2 = st.columns(2)
     with col_f1:
@@ -218,8 +230,8 @@ with tab3:
             index=0,
         )
 
-    @st.cache_data(ttl=86400)
-    def scarica_5_anni_calcio(codice):
+    @st.cache_data(ttl=21600)
+    def scarica_dati_calcio(codice):
         frames = []
         for stg in stagioni:
             url = f"https://www.football-data.co.uk/mmz4281/{stg}/{codice}.csv"
@@ -237,130 +249,133 @@ with tab3:
         tot["Data_dt"] = pd.to_datetime(tot["Date"], dayfirst=True, errors="coerce")
         return tot.sort_values("Data_dt").reset_index(drop=True)
 
-    df_calcio = scarica_5_anni_calcio(codice_camp)
+    df_calcio = scarica_dati_calcio(codice_camp)
 
     if df_calcio.empty:
         st.warning("Impossibile scaricare i dati storici al momento. Riprova tra poco.")
     else:
-        squadre_disponibili = sorted(df_calcio["HomeTeam"].unique().tolist())
-        default_8 = [
-            s for s in ["Inter", "Milan", "Juventus", "Napoli", "Atalanta", "Roma", "Lazio", "Bologna"]
-            if s in squadre_disponibili
-        ]
-        if len(default_8) < 8:
-            default_8 = squadre_disponibili[:8]
+        squadre_attuali = sorted(df_calcio[df_calcio["Stagione"] == "2026/27"]["HomeTeam"].unique().tolist())
+        if not squadre_attuali:
+            squadre_attuali = sorted(df_calcio["HomeTeam"].unique().tolist())
 
-        squadre_monitorate = st.multiselect(
-            "Seleziona le 8 Squadre da Monitorare (Ultimi 5 Anni):",
-            squadre_disponibili,
-            default=default_8,
-            max_selections=8,
+        riepilogo_completo = []
+        dettagli_squadre = {}
+
+        for sq in squadre_attuali:
+            partite_sq = df_calcio[
+                (df_calcio["HomeTeam"] == sq) | (df_calcio["AwayTeam"] == sq)
+            ].copy().reset_index(drop=True)
+
+            uscite = []
+            ritardo = 0
+            ritardi_storici = []
+
+            for idx, r in partite_sq.iterrows():
+                hg, ag = int(r["FTHG"]), int(r["FTAG"])
+                in_casa = r["HomeTeam"] == sq
+                vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
+                qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
+                trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
+
+                if trovato:
+                    ritardi_storici.append(ritardo)
+                    uscite.append({
+                        "Data": r["Date"],
+                        "Stagione": r["Stagione"],
+                        "Partita": f"{r['HomeTeam']} - {r['AwayTeam']}",
+                        "Risultato": f"{hg}-{ag}",
+                        "Partite attese prima": ritardo,
+                    })
+                    ritardo = 0
+                else:
+                    ritardo += 1
+
+            tot_partite = len(partite_sq)
+            num_uscite = len(uscite)
+            freq_pct = (num_uscite / tot_partite * 100) if tot_partite > 0 else 0
+            rit_medio = np.mean(ritardi_storici) if ritardi_storici else tot_partite
+            rit_max = max(ritardi_storici + [ritardo])
+            indice_opp = round(ritardo / rit_medio, 2) if rit_medio > 0 else 0
+
+            riepilogo_completo.append({
+                "Squadra": sq,
+                "Partite": tot_partite,
+                "Uscite 2-1": num_uscite,
+                "Frequenza %": round(freq_pct, 1),
+                "Ritardo Attuale": ritardo,
+                "Ritardo Medio": round(rit_medio, 1),
+                "Ritardo Max": rit_max,
+                "Indice Ritardo (Att/Med)": indice_opp,
+            })
+            dettagli_squadre[sq] = (partite_sq, uscite, rit_max)
+
+        df_all = pd.DataFrame(riepilogo_completo)
+        df_affidabili = df_all[df_all["Partite"] >= 30].sort_values(
+            by=["Indice Ritardo (Att/Med)", "Frequenza %"], ascending=[False, False]
+        )
+        squadra_esatta = df_affidabili.iloc[0]["Squadra"] if not df_affidabili.empty else df_all.iloc[0]["Squadra"]
+        row_top = df_affidabili.iloc[0] if not df_affidabili.empty else df_all.iloc[0]
+
+        st.success(
+            f"🎯 **Squadra Esatta Individuata ({camp_scelto}): {squadra_esatta}** — "
+            f"Ritardo attuale: **{row_top['Ritardo Attuale']} partite** (Media storica: {row_top['Ritardo Medio']}, "
+            f"Indice pressione: **{row_top['Indice Ritardo (Att/Med)']}x**, Frequenza: {row_top['Frequenza %']}%)"
         )
 
-        if squadre_monitorate:
-            riepilogo_8 = []
-            dettagli_squadre = {}
+        st.subheader("📊 Classifica Completa Squadre 2026/27 (Ordinata per Indice Ritardo)")
+        st.dataframe(df_all.sort_values(by="Indice Ritardo (Att/Med)", ascending=False), use_container_width=True, hide_index=True)
 
-            for sq in squadre_monitorate:
-                partite_sq = df_calcio[
-                    (df_calcio["HomeTeam"] == sq) | (df_calcio["AwayTeam"] == sq)
-                ].copy().reset_index(drop=True)
+        st.markdown("---")
+        idx_default = squadre_attuali.index(squadra_esatta) if squadra_esatta in squadre_attuali else 0
+        sq_focus = st.selectbox("🔍 Approfondisci storicamente e simula Fibonacci su:", squadre_attuali, index=idx_default)
+        partite_sq, uscite_sq, rit_max_sq = dettagli_squadre[sq_focus]
 
-                uscite = []
-                ritardo = 0
-                ritardi_storici = []
+        with st.expander("🧮 Simulatore Matematico Fibonacci su Dati Reali (2021–2026/27)", expanded=True):
+            cf1, cf2 = st.columns(2)
+            with cf1:
+                puntata_base = st.number_input("Unità Base Fibonacci (€)", 1.0, 50.0, 2.0, 1.0)
+            with cf2:
+                quota_media = st.number_input("Quota Media 2-1", 5.0, 15.0, 8.5, 0.5)
 
-                for idx, r in partite_sq.iterrows():
-                    hg, ag = int(r["FTHG"]), int(r["FTAG"])
-                    in_casa = r["HomeTeam"] == sq
-                    vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
-                    qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
-                    trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
+            fib = [1, 1]
+            for _ in range(45):
+                fib.append(fib[-1] + fib[-2])
 
-                    if trovato:
-                        ritardi_storici.append(ritardo)
-                        uscite.append({
-                            "Data": r["Date"],
-                            "Stagione": r["Stagione"],
-                            "Partita": f"{r['HomeTeam']} - {r['AwayTeam']}",
-                            "Risultato": f"{hg}-{ag}",
-                            "Partite attese prima": ritardo,
-                        })
-                        ritardo = 0
-                    else:
-                        ritardo += 1
+            passo = 0
+            esposizione_max = 0.0
+            esposizione_corrente = 0.0
+            passo_max = 0
+            saldo_sim = 0.0
 
-                tot_partite = len(partite_sq)
-                num_uscite = len(uscite)
-                freq_pct = (num_uscite / tot_partite * 100) if tot_partite > 0 else 0
-                rit_medio = np.mean(ritardi_storici) if ritardi_storici else tot_partite
-                rit_max = max(ritardi_storici + [ritardo])
+            for _, r in partite_sq.iterrows():
+                hg, ag = int(r["FTHG"]), int(r["FTAG"])
+                in_casa = r["HomeTeam"] == sq_focus
+                vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
+                qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
+                trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
 
-                riepilogo_8.append({
-                    "Squadra": sq,
-                    "Partite (5 anni)": tot_partite,
-                    "Uscite 2-1": num_uscite,
-                    "Frequenza %": round(freq_pct, 1),
-                    "Ritardo Attuale": ritardo,
-                    "Ritardo Medio": round(rit_medio, 1),
-                    "Ritardo Max 5Y": rit_max,
-                })
-                dettagli_squadre[sq] = (partite_sq, uscite, rit_max)
+                puntata = fib[min(passo, len(fib) - 1)] * puntata_base
+                esposizione_corrente += puntata
+                if esposizione_corrente > esposizione_max:
+                    esposizione_max = esposizione_corrente
+                if passo + 1 > passo_max:
+                    passo_max = passo + 1
 
-            st.subheader("📊 Tabella Comparativa 8 Squadre (Ultimi 5 Anni)")
-            df_riep = pd.DataFrame(riepilogo_8).sort_values(by="Ritardo Attuale", ascending=False)
-            st.dataframe(df_riep, use_container_width=True, hide_index=True)
+                if trovato:
+                    vincita_netta = (puntata * quota_media) - esposizione_corrente
+                    saldo_sim += vincita_netta
+                    esposizione_corrente = 0.0
+                    passo = max(0, passo - 2)
+                else:
+                    passo += 1
 
-            st.markdown("---")
-            sq_focus = st.selectbox("🔍 Approfondisci storicamente e simula Fibonacci su:", squadre_monitorate)
-            partite_sq, uscite_sq, rit_max_sq = dettagli_squadre[sq_focus]
+            m_f1, m_f2, m_f3 = st.columns(3)
+            m_f1.metric("Passo Max Raggiunto", f"Livello {passo_max}")
+            m_f2.metric("Capitale Max Richiesto", f"€{esposizione_max:,.2f}")
+            m_f3.metric("Saldo Storico 2021–2026/27", f"€{saldo_sim:+,.2f}")
 
-            with st.expander("🧮 Simulatore Matematico Fibonacci su Dati Reali", expanded=True):
-                cf1, cf2 = st.columns(2)
-                with cf1:
-                    puntata_base = st.number_input("Unità Base Fibonacci (€)", 1.0, 50.0, 2.0, 1.0)
-                with cf2:
-                    quota_media = st.number_input("Quota Media 2-1", 5.0, 15.0, 8.5, 0.5)
-
-                fib = [1, 1]
-                for _ in range(45):
-                    fib.append(fib[-1] + fib[-2])
-
-                passo = 0
-                esposizione_max = 0.0
-                esposizione_corrente = 0.0
-                passo_max = 0
-                saldo_sim = 0.0
-
-                for _, r in partite_sq.iterrows():
-                    hg, ag = int(r["FTHG"]), int(r["FTAG"])
-                    in_casa = r["HomeTeam"] == sq_focus
-                    vince_2_1 = (in_casa and hg == 2 and ag == 1) or (not in_casa and ag == 2 and hg == 1)
-                    qualsiasi_2_1 = (hg == 2 and ag == 1) or (hg == 1 and ag == 2)
-                    trovato = vince_2_1 if tipo_risultato.startswith("2-1 (Vittoria") else qualsiasi_2_1
-
-                    puntata = fib[min(passo, len(fib) - 1)] * puntata_base
-                    esposizione_corrente += puntata
-                    if esposizione_corrente > esposizione_max:
-                        esposizione_max = esposizione_corrente
-                    if passo + 1 > passo_max:
-                        passo_max = passo + 1
-
-                    if trovato:
-                        vincita_netta = (puntata * quota_media) - esposizione_corrente
-                        saldo_sim += vincita_netta
-                        esposizione_corrente = 0.0
-                        passo = max(0, passo - 2)
-                    else:
-                        passo += 1
-
-                m_f1, m_f2, m_f3 = st.columns(3)
-                m_f1.metric("Passo Max Raggiunto", f"Livello {passo_max}")
-                m_f2.metric("Capitale Max Richiesto", f"€{esposizione_max:,.2f}")
-                m_f3.metric("Saldo Storico 5 Anni", f"€{saldo_sim:+,.2f}")
-
-            st.subheader(f"📅 Storico Date in cui è uscito il 2-1 per {sq_focus}")
-            if uscite_sq:
-                st.dataframe(pd.DataFrame(uscite_sq).iloc[::-1], use_container_width=True, hide_index=True)
-            else:
-                st.write("Nessuna uscita registrata nel periodo.")
+        st.subheader(f"📅 Storico Date in cui è uscito il 2-1 per {sq_focus}")
+        if uscite_sq:
+            st.dataframe(pd.DataFrame(uscite_sq).iloc[::-1], use_container_width=True, hide_index=True)
+        else:
+            st.write("Nessuna uscita registrata nel periodo.")

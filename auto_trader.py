@@ -81,9 +81,16 @@ def carica_wallet():
                 w.setdefault("ordini_pendenti", [])
                 w.setdefault("posizioni_aperte", [])
                 w.setdefault("storico_chiusi", [])
-                w.setdefault("btc_lotti_aperti", [])
-                w.setdefault("btc_ops_completate", 0)
-                w.setdefault("btc_pnl_totale", 0.0)
+                # Allineato ai nomi chiave della dashboard app.py
+                if "btc_lotti_aperti" in w and "btc_scalp_lotti" not in w:
+                    w["btc_scalp_lotti"] = w.pop("btc_lotti_aperti")
+                if "btc_ops_completate" in w and "btc_scalp_completate" not in w:
+                    w["btc_scalp_completate"] = w.pop("btc_ops_completate")
+                if "btc_pnl_totale" in w and "btc_scalp_pnl" not in w:
+                    w["btc_scalp_pnl"] = w.pop("btc_pnl_totale")
+                w.setdefault("btc_scalp_lotti", [])
+                w.setdefault("btc_scalp_completate", 0)
+                w.setdefault("btc_scalp_pnl", 0.0)
                 w.setdefault("log", [])
                 return w
         except Exception:
@@ -95,9 +102,9 @@ def carica_wallet():
         "ordini_pendenti": [],
         "posizioni_aperte": [],
         "storico_chiusi": [],
-        "btc_lotti_aperti": [],
-        "btc_ops_completate": 0,
-        "btc_pnl_totale": 0.0,
+        "btc_scalp_lotti": [],
+        "btc_scalp_completate": 0,
+        "btc_scalp_pnl": 0.0,
         "log": [],
         "ultimo_aggiornamento": ""
     }
@@ -136,10 +143,9 @@ def esegui_ciclo():
             max_recente = max(float(c[2]) for c in ohlcv_btc_1m[-15:])
             min_recente = min(float(c[3]) for c in ohlcv_btc_1m[-15:])
 
-            # 1. Controlla se qualche lotto BTC aperto ha raggiunto +0,10%
             lotti_rimasti = []
             vendite_eseguite = 0
-            for lotto in wallet["btc_lotti_aperti"]:
+            for lotto in wallet["btc_scalp_lotti"]:
                 target_sell = lotto["prezzo_vendita"]
                 if max_recente >= target_sell or prezzo_btc_attuale >= target_sell:
                     prezzo_esec = max(target_sell, prezzo_btc_attuale)
@@ -149,14 +155,14 @@ def esegui_ciclo():
 
                     wallet["liquidita"] += (valore_vendita - comm_v)
                     wallet["volume_scambiato_usd"] += valore_vendita
-                    wallet["btc_ops_completate"] += 1
-                    wallet["btc_pnl_totale"] = round(wallet["btc_pnl_totale"] + pnl_lotto, 4)
+                    wallet["btc_scalp_completate"] += 1
+                    wallet["btc_scalp_pnl"] = round(wallet["btc_scalp_pnl"] + pnl_lotto, 4)
                     vendite_eseguite += 1
 
                     wallet["storico_chiusi"].insert(0, {
                         "Coppia": "BTC/USDT (Scalp +0.10%)",
                         "Direzione": "BUY -> SELL",
-                        "Motivo": f"TARGET +0.10% (#{wallet['btc_ops_completate']})",
+                        "Motivo": f"TARGET +0.10% (#{wallet['btc_scalp_completate']})",
                         "PnL Netto ($)": round(pnl_lotto, 3),
                         "Rendimento %": round((pnl_lotto / lotto["valore_usd"]) * 100, 3),
                         "Chiusura": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
@@ -164,36 +170,34 @@ def esegui_ciclo():
                 else:
                     lotti_rimasti.append(lotto)
 
-            wallet["btc_lotti_aperti"] = lotti_rimasti
+            wallet["btc_scalp_lotti"] = lotti_rimasti
             if vendite_eseguite > 0:
-                aggiungi_log(wallet, f"⚡ BTC SCALP: Chiusi {vendite_eseguite} lotti a +0,10%! Totale: {wallet['btc_ops_completate']}/1000")
+                aggiungi_log(wallet, f"⚡ BTC SCALP: Chiusi {vendite_eseguite} lotti a +0,10%! Totale: {wallet['btc_scalp_completate']}/1000")
 
-            # Aggiorna livello VIP se il volume è cresciuto
             livello_vip, comm_attuale, soglia_ingresso = get_livello_vip(wallet["volume_scambiato_usd"])
 
-            # 2. Acquista nuovo lotto BTC al prezzo reale se non ci sono lotti o se BTC è calato di -0,10%
-            if len(wallet["btc_lotti_aperti"]) < BTC_MAX_LOTTI and wallet["liquidita"] >= (BTC_LOTTO_USD * 1.01):
+            if len(wallet["btc_scalp_lotti"]) < BTC_MAX_LOTTI and wallet["liquidita"] >= (BTC_LOTTO_USD * 1.01):
                 compra_nuovo = False
-                if len(wallet["btc_lotti_aperti"]) == 0:
+                if len(wallet["btc_scalp_lotti"]) == 0:
                     compra_nuovo = True
                 else:
-                    ultimo_prezzo_acq = wallet["btc_lotti_aperti"][-1]["prezzo_acquisto"]
+                    ultimo_prezzo_acq = wallet["btc_scalp_lotti"][-1]["prezzo_acquisto"]
                     if prezzo_btc_attuale <= ultimo_prezzo_acq * (1 - BTC_STEP_CALO) or min_recente <= ultimo_prezzo_acq * (1 - BTC_STEP_CALO):
                         compra_nuovo = True
 
                 if compra_nuovo:
                     comm_a = BTC_LOTTO_USD * comm_attuale
-                    qty_btc = BTC_LOTTO_USD / prezzo_btc_attuale
+                    qty_btc = round(BTC_LOTTO_USD / prezzo_btc_attuale, 6)
                     target_v = round(prezzo_btc_attuale * (1 + BTC_TARGET_PCT), 2)
 
                     wallet["liquidita"] -= (BTC_LOTTO_USD + comm_a)
                     wallet["volume_scambiato_usd"] += BTC_LOTTO_USD
-                    wallet["btc_lotti_aperti"].append({
+                    wallet["btc_scalp_lotti"].append({
                         "prezzo_acquisto": round(prezzo_btc_attuale, 2),
                         "prezzo_vendita": target_v,
                         "qty_btc": qty_btc,
                         "valore_usd": BTC_LOTTO_USD,
-                        "comm_acq": comm_a,
+                        "comm_acq": round(comm_a, 4),
                         "ora": datetime.now(timezone.utc).strftime("%H:%M UTC")
                     })
                     aggiungi_log(wallet, f"🟢 ACQUISTO BTC REALE @ ${prezzo_btc_attuale:,.2f} -> Target Vendita @ ${target_v:,.2f} (+0,10%)")
@@ -225,12 +229,14 @@ def esegui_ciclo():
                 cache_yf[simbolo] = df_y.dropna()
             return cache_yf[simbolo]
 
-    # 1. Verifica Ordini Limite Pendenti
+    # 1. Verifica Ordini Limite Pendenti (mantiene quelli non ancora eseguiti/scaduti)
+    pendenti_rimasti = []
     for ordine in wallet["ordini_pendenti"]:
         try:
             df_a = get_serie(ordine["simbolo_a"], ordine["mercato"])
             df_b = get_serie(ordine["simbolo_b"], ordine["mercato"])
             if df_a is None or df_b is None:
+                pendenti_rimasti.append(ordine)
                 continue
             min_a, max_a = float(df_a["l"].iloc[-2:].min()), float(df_a["h"].iloc[-2:].max())
             min_b, max_b = float(df_b["l"].iloc[-2:].min()), float(df_b["h"].iloc[-2:].max())
@@ -248,9 +254,14 @@ def esegui_ciclo():
                     ordine["data_apertura"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
                     wallet["posizioni_aperte"].append(ordine)
                     aggiungi_log(wallet, f"✅ ESEGUITO LIMITE [{ordine['mercato']}] {ordine['coppia']}")
+            else:
+                cicli = ordine.get("cicli_attesa", 0) + 1
+                if cicli < 4:
+                    ordine["cicli_attesa"] = cicli
+                    pendenti_rimasti.append(ordine)
         except Exception:
             pass
-    wallet["ordini_pendenti"] = []
+    wallet["ordini_pendenti"] = pendenti_rimasti
 
     # 2. Verifica Chiusura Posizioni Aperte
     ancora_aperte = []
@@ -319,9 +330,8 @@ def esegui_ciclo():
         [(a, b, "COMMODITY") for a, b in COPPIE_COMMODITIES]
     )
 
-    coppie_attive = {p["coppia"] for p in wallet["posizioni_aperte"]}
+    coppie_attive = {p["coppia"] for p in wallet["posizioni_aperte"]} | {o["coppia"] for o in wallet["ordini_pendenti"]}
     cointegrate_trovate = 0
-    ordini_nuovi = 0
 
     for sym_a, sym_b, mercato in tutte_coppie:
         if (len(wallet["posizioni_aperte"]) + len(wallet["ordini_pendenti"])) >= MAX_POSIZIONI:
@@ -386,10 +396,10 @@ def esegui_ciclo():
                     "qty_a": valore_gamba / lim_a,
                     "qty_b": valore_gamba / lim_b,
                     "valore_usd": valore_gamba,
-                    "z_ingresso": round(z, 2)
+                    "z_ingresso": round(z, 2),
+                    "cicli_attesa": 0
                 })
                 aggiungi_log(wallet, f"📌 ORDINE [{mercato}] {nome_coppia} (Z={z:.2f}, p={p_val:.3f})")
-                ordini_nuovi += 1
             elif z < -soglia_ingresso:
                 lim_a = round(pa * (1 - RANGE_LIMITE), 5)
                 lim_b = round(pb * (1 + RANGE_LIMITE), 5)
@@ -406,17 +416,17 @@ def esegui_ciclo():
                     "qty_a": valore_gamba / lim_a,
                     "qty_b": valore_gamba / lim_b,
                     "valore_usd": valore_gamba,
-                    "z_ingresso": round(z, 2)
+                    "z_ingresso": round(z, 2),
+                    "cicli_attesa": 0
                 })
                 aggiungi_log(wallet, f"📌 ORDINE [{mercato}] {nome_coppia} (Z={z:.2f}, p={p_val:.3f})")
-                ordini_nuovi += 1
         except Exception:
             continue
 
     livello_vip, comm_attuale, _ = get_livello_vip(wallet["volume_scambiato_usd"])
     aggiungi_log(
         wallet,
-        f"Scan 80 coppie: {cointegrate_trovate} coint. | BTC Scalp: {wallet['btc_ops_completate']}/1000 | VIP: {livello_vip} ({comm_attuale*100:.3f}%)"
+        f"Scan 80 coppie: {cointegrate_trovate} coint. | BTC Scalp: {wallet['btc_scalp_completate']}/1000 | VIP: {livello_vip} ({comm_attuale*100:.3f}%)"
     )
     salva_wallet(wallet)
 
