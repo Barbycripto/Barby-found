@@ -177,7 +177,7 @@ def salva_e_attiva_su_github(nuove_coppie_list):
         return False, f"Eccezione GitHub: {str(e)}"
 
 
-def esegui_backtest_coppia(sa, sb, periodo="1y", finestra=30, z_in=1.15, z_out=0.15, fee_pct=0.10):
+def esegui_backtest_coppia(sa, sb, periodo="1y", finestra=30, z_in=1.15, z_out=0.15, fee_pct=0.20):
     try:
         dfa = yf.download(sa, period=periodo, interval="1d", progress=False)
         dfb = yf.download(sb, period=periodo, interval="1d", progress=False)
@@ -254,7 +254,7 @@ tab1, tab2, tab3 = st.tabs(["📡 Portafoglio Bot Live", "🧪 Laboratorio & Bac
 with tab1:
     col_act1, col_act2 = st.columns([3, 1])
     with col_act1:
-        st.caption("Strategia Buy/Sell ad alta rotazione: BTC Multi-Lotto (+1.000 / +0,9%) + Pairs Trading rapido (|Z| >= 1.15) -> Obiettivo >= +35% annuo.")
+        st.caption("Strategia Buy/Sell ad alta rotazione: BTC Grid Multi-Lotto (-1,5% Grid / +1,3% Target, Fee 0,20%) + Pairs Trading rapido (|Z| >= 1.15) -> Obiettivo >= +35% annuo.")
     with col_act2:
         if st.button("⚡ Esegui Ciclo Buy/Sell Ora", type="primary", use_container_width=True):
             if auto_trader is not None:
@@ -268,8 +268,8 @@ with tab1:
                 st.warning("Modulo auto_trader non trovato nella cartella.")
 
     wallet = carica_wallet()
-    val_btc = sum(l.get("costo_usd", 0) for l in wallet.get("btc_lotti", []))
-    val_coppie = sum(p.get("allocazione", 0) for p in wallet.get("posizioni_aperte", []))
+    val_btc = sum(float(l.get("costo_usd", 1000.0)) for l in wallet.get("btc_lotti", []))
+    val_coppie = sum(float(p.get("allocazione", 0)) for p in wallet.get("posizioni_aperte", []))
     cap_disp = float(wallet.get("capitale_disponibile", 10000.0))
     vault = float(wallet.get("profit_vault", 0.0))
     cap_ini = float(wallet.get("capitale_iniziale", 10000.0))
@@ -286,18 +286,18 @@ with tab1:
 
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("💰 Patrimonio Totale", f"${patrimonio_tot:,.2f}", f"{utile_tot:+,.2f} ({rend_pct:+.2f}%)")
-    c2.metric("🏦 Cassaforte Profitti", f"${vault:,.2f}", "100% Utili Isolati")
+    c2.metric("🏦 Cassaforte Profitti", f"${vault:,.2f}", "100% Utili Netti Isolati")
     c3.metric("🎯 Target +35% Annuo", "+$3,500.00 / anno", f"Run-Rate: {run_rate_annuo:+.1f}%")
     c4.metric("💼 Capitale Libero", f"${cap_disp:,.2f}", f"In uso: ${val_btc + val_coppie:,.2f}")
-    c5.metric("🧾 Fee / Volume", f"${wallet.get('commissioni_totali', 0):,.2f}", f"Vol: ${wallet.get('volume_totale', 0):,.0f}")
+    c5.metric("🧾 Fee (0,20%) / Vol", f"${wallet.get('commissioni_totali', 0):,.2f}", f"Vol: ${wallet.get('volume_totale', 0):,.0f}")
 
     st.divider()
-    st.subheader("₿ Strategia Continua BTC Multi-Lotto (Vendita +1.000 / +0,9% & Riacquisto)")
+    st.subheader("₿ Strategia Continua BTC Grid Multi-Lotto (-1,5% Grid / +1,3% Target, Fee 0,20%)")
     lotti = wallet.get("btc_lotti", [])
     if lotti:
         st.dataframe(pd.DataFrame(lotti), use_container_width=True, hide_index=True)
     else:
-        st.info("Nessun lotto BTC attivo al momento — clicca su '⚡ Esegui Ciclo Buy/Sell Ora' per aprire subito i lotti.")
+        st.info("Nessun lotto BTC attivo al momento — clicca su '⚡ Esegui Ciclo Buy/Sell Ora' per aprire il primo lotto della griglia.")
 
     st.divider()
     col_g1, col_g2 = st.columns(2)
@@ -400,7 +400,7 @@ with tab2:
         with st.spinner("Scansione automatica di 16 coppie multi-mercato in corso..."):
             trovate = []
             for sa, sb, mkt_lbl in COPPIE_SCANNER:
-                res = esegui_backtest_coppia(sa, sb, periodo="1y", finestra=30, z_in=1.15, z_out=0.15, fee_pct=0.10)
+                res = esegui_backtest_coppia(sa, sb, periodo="1y", finestra=30, z_in=1.15, z_out=0.15, fee_pct=0.20)
                 if res and res["rend_netto"] > 0 and res["win_rate"] >= 60.0 and res["pval"] < 0.15:
                     mkt_code = "crypto" if "Cripto" in mkt_lbl else "yahoo"
                     trovate.append(
@@ -437,7 +437,7 @@ with tab2:
     finestra_bt = c_p2.number_input("Finestra Mobile", min_value=10, max_value=100, value=30)
     z_in_bt = c_p3.number_input("Soglia Ingresso Z-Score", min_value=0.5, max_value=4.0, value=1.15, step=0.15)
     z_out_bt = c_p4.number_input("Soglia Uscita Z-Score", min_value=0.0, max_value=1.5, value=0.15, step=0.05)
-    fee_bt = st.slider("Commissione per Operazione (%)", min_value=0.0, max_value=0.50, value=0.10, step=0.05)
+    fee_bt = st.slider("Commissione per Operazione (%)", min_value=0.0, max_value=0.50, value=0.20, step=0.05)
 
     if st.button("🚀 Avvia Backtest"):
         with st.spinner("Calcolo cointegrazione e simulazione storica..."):
