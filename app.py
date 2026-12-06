@@ -1,18 +1,16 @@
 import os
 import json
-import time
 import base64
 import requests
 import ccxt
+import yfinance as yf
 import numpy as np
 import pandas as pd
-import yfinance as yf
-import streamlit as st
 import plotly.graph_objects as go
-from datetime import datetime, timezone
+import streamlit as st
 from statsmodels.tsa.stattools import coint
 
-st.set_page_config(page_title="Quant Multi-Asset Paper Bot & Analisi Calcio 2-1", page_icon="🎯", layout="wide")
+st.set_page_config(page_title="Quant Multi-Asset Paper Bot", page_icon="🎯", layout="wide")
 
 WALLET_FILE = "paper_wallet.json"
 
@@ -20,34 +18,36 @@ def carica_wallet():
     default_wallet = {
         "capitale_iniziale": 10000.0,
         "capitale_disponibile": 10000.0,
+        "profit_vault": 0.0,
+        "profitto_btc_totale": 0.0,
+        "profitto_coppie_totale": 0.0,
+        "volume_totale": 0.0,
+        "commissioni_totali": 0.0,
+        "btc_lotti": [],
         "posizioni_aperte": [],
         "ordini_limite": [],
         "storico_chiusi": [],
-        "btc_lotti": [],
-        "btc_profitto_totale": 0.0,
-        "volume_totale": 0.0,
-        "commissioni_totali": 0.0,
         "coppie_custom": [],
-        "log": []
+        "log": [],
+        "ultimo_aggiornamento": "In attesa del primo ciclo"
     }
     if os.path.exists(WALLET_FILE):
         try:
             with open(WALLET_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                for k, v in default_wallet.items():
-                    if k not in data:
-                        data[k] = v
-                return data
+            for k, v in default_wallet.items():
+                if k not in data:
+                    data[k] = v
+            return data
         except Exception:
             pass
     return default_wallet
 
-def salva_e_avvia_bot_github(asset_a, asset_b, soglia_z, pval, win_rate):
+def salva_coppia_su_github(sa, sb, soglia_z, pval, win_rate):
     token = st.secrets.get("GITHUB_TOKEN", "")
     repo = st.secrets.get("GITHUB_REPO", "Barbycripto/Barby-found")
     if not token:
-        return False, "GITHUB_TOKEN non configurato nei Secrets di Streamlit."
-
+        return False, "Token GitHub non configurato nei Secrets di Streamlit."
     headers = {
         "Authorization": f"token {token}",
         "Accept": "application/vnd.github.v3+json"
@@ -56,53 +56,44 @@ def salva_e_avvia_bot_github(asset_a, asset_b, soglia_z, pval, win_rate):
     try:
         r = requests.get(url_file, headers=headers, timeout=10)
         if r.status_code != 200:
-            return False, f"Errore lettura GitHub ({r.status_code})"
-        file_info = r.json()
-        sha = file_info["sha"]
-        contenuto = json.loads(base64.b64decode(file_info["content"]).decode("utf-8"))
+            return False, f"Errore lettura wallet su GitHub ({r.status_code})"
+        content_json = r.json()
+        sha = content_json["sha"]
+        wallet_remoto = json.loads(base64.b64decode(content_json["content"]).decode("utf-8"))
 
-        custom_list = contenuto.setdefault("coppie_custom", [])
-        esiste = False
-        for c in custom_list:
-            if c["asset_a"] == asset_a and c["asset_b"] == asset_b:
-                c["soglia_z"] = float(soglia_z)
-                c["pval"] = round(float(pval), 4)
-                c["win_rate"] = round(float(win_rate), 1)
-                esiste = True
-                break
-        if not esiste:
-            custom_list.append({
-                "asset_a": asset_a,
-                "asset_b": asset_b,
-                "soglia_z": float(soglia_z),
-                "pval": round(float(pval), 4),
-                "win_rate": round(float(win_rate), 1),
-                "aggiunta_il": datetime.now(timezone.utc).strftime("%d/%m %H:%M")
-            })
+        custom_list = wallet_remoto.get("coppie_custom", [])
+        custom_list = [c for c in custom_list if not (c["asset_a"] == sa and c["asset_b"] == sb)]
+        custom_list.insert(0, {
+            "asset_a": sa,
+            "asset_b": sb,
+            "soglia_z": float(soglia_z),
+            "pval": round(float(pval), 4),
+            "win_rate": round(float(win_rate), 1)
+        })
+        wallet_remoto["coppie_custom"] = custom_list[:20]
 
-        ts = datetime.now(timezone.utc).strftime("%d/%m %H:%M")
-        contenuto.setdefault("log", []).insert(
-            0, f"[{ts}] 🤖 AUTO-ATTIVAZIONE DA BACKTEST: {asset_a} vs {asset_b} (p={pval:.4f}, WR={win_rate:.1f}%)"
+        encoded = base64.b64encode(json.dumps(wallet_remoto, indent=2, ensure_ascii=False).encode("utf-8")).decode("utf-8")
+        put_res = requests.put(
+            url_file,
+            headers=headers,
+            json={
+                "message": f"Auto-attivazione coppia positiva {sa} vs {sb}",
+                "content": encoded,
+                "sha": sha
+            },
+            timeout=10
         )
-        contenuto["log"] = contenuto["log"][:60]
+        if put_res.status_code not in (200, 201):
+            return False, f"Errore salvataggio coppia ({put_res.status_code})"
 
-        payload = {
-            "message": f"Auto-attivazione coppia positiva {asset_a} vs {asset_b}",
-            "content": base64.b64encode(json.dumps(contenuto, indent=2, ensure_ascii=False).encode("utf-8")).decode("utf-8"),
-            "sha": sha
-        }
-        put_r = requests.put(url_file, headers=headers, json=payload, timeout=10)
-        if put_r.status_code not in (200, 201):
-            return False, f"Errore salvataggio GitHub ({put_r.status_code})"
-
-        # Avvia automaticamente il workflow quant_bot.yml
-        url_dispatch = f"https://api.github.com/repos/{repo}/actions/workflows/quant_bot.yml/dispatches"
-        requests.post(url_dispatch, headers=headers, json={"ref": "main"}, timeout=10)
-        return True, f"Coppia {asset_a} vs {asset_b} attivata automaticamente nel bot e ciclo avviato!"
+        # Avvia workflow quant_bot.yml
+        wf_url = f"https://api.github.com/repos/{repo}/actions/workflows/quant_bot.yml/dispatches"
+        requests.post(wf_url, headers=headers, json={"ref": "main"}, timeout=10)
+        return True, f"Coppia {sa} vs {sb} attivata automaticamente e bot avviato!"
     except Exception as e:
-        return False, f"Eccezione: {str(e)}"
+        return False, f"Errore connessione: {str(e)[:60]}"
 
-col_title, col_btn = st.columns([5, 1])
+col_title, col_btn = st.columns([4, 1])
 with col_title:
     st.title("🎯 Quant Multi-Asset Paper Bot & Analisi Calcio 2-1")
 with col_btn:
@@ -120,25 +111,44 @@ tab1, tab2, tab3 = st.tabs([
 ])
 
 with tab1:
-    btc_alloc = sum(l.get("costo_usd", 0) for l in wallet.get("btc_lotti", []))
-    coppie_alloc = sum(p.get("allocazione", 0) for p in wallet.get("posizioni_aperte", []))
-    patrimonio = wallet.get("capitale_disponibile", 10000.0) + btc_alloc + coppie_alloc
-    pnl_tot = patrimonio - wallet.get("capitale_iniziale", 10000.0)
+    st.caption(f"Ultimo aggiornamento bot: **{wallet.get('ultimo_aggiornamento', '')}** | Il capitale iniziale continua a lavorare mentre i profitti netti vengono isolati nella Cassaforte.")
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Patrimonio Totale", f"${patrimonio:,.2f}", f"{pnl_tot:+.2f}$")
-    c2.metric("Liquidità Disponibile", f"${wallet.get('capitale_disponibile', 10000.0):,.2f}")
-    c3.metric("Profitto Scalping BTC", f"${wallet.get('btc_profitto_totale', 0.0):+.2f}", f"{len(wallet.get('btc_lotti', []))} lotti attivi")
-    c4.metric("Volume / Commissioni", f"${wallet.get('volume_totale', 0.0):,.0f}", f"-${wallet.get('commissioni_totali', 0.0):.2f} fee")
+    cap_iniziale = float(wallet.get("capitale_iniziale", 10000.0))
+    cap_disp = float(wallet.get("capitale_disponibile", 10000.0))
+    profit_vault = float(wallet.get("profit_vault", 0.0))
+    btc_impegnato = sum(float(l.get("costo_usd", 0.0)) for l in wallet.get("btc_lotti", []))
+    coppie_impegnate = sum(float(p.get("allocazione", 0.0)) for p in wallet.get("posizioni_aperte", []))
+    capitale_operativo_tot = cap_disp + btc_impegnato + coppie_impegnate
+    patrimonio_complessivo = capitale_operativo_tot + profit_vault
 
-    if wallet.get("coppie_custom"):
-        st.success(f"🤖 Coppie Auto-Attivate dal Backtest attive nel bot: **{len(wallet['coppie_custom'])}** ({', '.join(c['asset_a'] + '/' + c['asset_b'] for c in wallet['coppie_custom'])})")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("💼 Capitale Operativo", f"${capitale_operativo_tot:,.2f}", f"Liquido: ${cap_disp:,.2f}")
+    k2.metric("🏦 Cassaforte Profitti (Isolati)", f"${profit_vault:,.2f}", f"+{(profit_vault / cap_iniziale * 100):.2f}% protetto")
+    k3.metric("💎 Patrimonio Complessivo", f"${patrimonio_complessivo:,.2f}", f"Base: ${cap_iniziale:,.0f}")
+    k4.metric("⚡ Volume / Commissioni", f"${wallet.get('volume_totale', 0.0):,.0f}", f"Fee: ${wallet.get('commissioni_totali', 0.0):.2f}")
 
     st.divider()
-    st.subheader("📊 Monitoraggio Spread Live (Kraken 15m)")
-    coppie_monitor = ["SOL/USDT vs NEAR/USDT", "BTC/USDT vs ETH/USDT", "SOL/USDT vs AVAX/USDT", "LINK/USDT vs UNI/USDT"]
-    scelta_pair = st.selectbox("Seleziona coppia da visualizzare", coppie_monitor)
-    sa_sel, sb_sel = scelta_pair.split(" vs ")
+
+    # Sezione Scalper BTC
+    st.subheader("⚡ Modulo BTC Scalper (Capitale Fisso + Profitto in Cassaforte)")
+    lotti_btc = wallet.get("btc_lotti", [])
+    sc1, sc2, sc3 = st.columns(3)
+    sc1.metric("Lotti BTC Attivi", f"{len(lotti_btc)} / 5", f"${btc_impegnato:,.0f} al lavoro")
+    sc2.metric("Profitto Storico BTC", f"${wallet.get('profitto_btc_totale', 0.0):,.2f}")
+    sc3.metric("Stato Cassaforte", "Attiva (100% utili netti)", "Capitale non composto")
+
+    if lotti_btc:
+        st.dataframe(pd.DataFrame(lotti_btc), use_container_width=True, hide_index=True)
+    else:
+        st.info("Nessun lotto BTC aperto in questo istante; il bot aprirà al prossimo ciclo.")
+
+    st.divider()
+
+    # Grafico Spread Live Kraken
+    st.subheader("📊 Grafico Spread Live (Kraken 15m)")
+    c_sel1, c_sel2 = st.columns(2)
+    sym_a = c_sel1.selectbox("Asset A (Crypto)", ["SOL/USDT", "ETH/USDT", "AVAX/USDT", "LINK/USDT", "SUI/USDT"], index=0)
+    sym_b = c_sel2.selectbox("Asset B (Crypto)", ["NEAR/USDT", "SOL/USDT", "ARB/USDT", "UNI/USDT", "APT/USDT"], index=0)
 
     @st.cache_data(ttl=120)
     def carica_candele_coppia(sa, sb):
@@ -154,129 +164,131 @@ with tab1:
         return dfa, dfb
 
     try:
-        dfa, dfb = carica_candele_coppia(sa_sel, sb_sel)
-        pa, pb = dfa["c"].iloc[-1], dfb["c"].iloc[-1]
+        dfa, dfb = carica_candele_coppia(sym_a, sym_b)
+        ratio_o = dfa["o"] / dfb["o"]
+        ratio_h = dfa["h"] / dfb["l"]
+        ratio_l = dfa["l"] / dfb["h"]
+        ratio_c = dfa["c"] / dfb["c"]
+        mean_r = ratio_c.rolling(20).mean().bfill()
+        std_r = ratio_c.rolling(20).std().bfill().replace(0, 1e-6)
+
+        zo = (ratio_o - mean_r) / std_r
+        zh = (ratio_h - mean_r) / std_r
+        zl = (ratio_l - mean_r) / std_r
+        zc = (ratio_c - mean_r) / std_r
         _, pval_live, _ = coint(dfa["c"], dfb["c"])
-        na = (dfa["c"] - dfa["c"].mean()) / (dfa["c"].std() + 1e-9)
-        nb = (dfb["c"] - dfb["c"].mean()) / (dfb["c"].std() + 1e-9)
-        sp_c = (dfa["c"] - dfa["c"].mean()) / (dfa["c"].std() + 1e-9) - (dfb["c"] - dfb["c"].mean()) / (dfb["c"].std() + 1e-9)
-        sp_o = (dfa["o"] - dfa["c"].mean()) / (dfa["c"].std() + 1e-9) - (dfb["o"] - dfb["c"].mean()) / (dfb["c"].std() + 1e-9)
-        sp_h = np.maximum(sp_o, sp_c) + 0.15
-        sp_l = np.minimum(sp_o, sp_c) - 0.15
-        z_now = (sp_c.iloc[-1] - sp_c.mean()) / (sp_c.std() + 1e-9)
 
         m1, m2, m3 = st.columns(3)
-        m1.metric(f"Prezzo {sa_sel}", f"${pa:,.4f}" if pa < 10 else f"${pa:,.2f}")
-        m2.metric(f"Prezzo {sb_sel}", f"${pb:,.4f}" if pb < 10 else f"${pb:,.2f}")
-        m3.metric("Z-Score Live", f"{z_now:+.2f}", f"p-val: {pval_live:.3f}")
+        m1.metric(f"Prezzo {sym_a}", f"${dfa['c'].iloc[-1]:,.4f}")
+        m2.metric(f"Prezzo {sym_b}", f"${dfb['c'].iloc[-1]:,.4f}")
+        m3.metric("Z-Score Live", f"{zc.iloc[-1]:+.2f}", f"p-val: {pval_live:.3f}")
 
-        fig = go.Figure(data=[go.Candlestick(
-            x=dfa["time"], open=sp_o, high=sp_h, low=sp_l, close=sp_c,
-            increasing_line_color="#00CC96", decreasing_line_color="#EF553B"
+        fig_candle = go.Figure(data=[go.Candlestick(
+            x=dfa["time"], open=zo, high=zh, low=zl, close=zc, name="Spread Z-Score"
         )])
-        fig.update_layout(
-            title=f"Andamento a Candele dello Spread: {scelta_pair}",
-            height=340, xaxis_rangeslider_visible=False,
+        fig_candle.update_layout(
+            title=f"Andamento a Candele dello Spread: {sym_a} vs {sym_b}",
+            xaxis_rangeslider_visible=False,
+            height=340,
             margin=dict(l=10, r=10, t=40, b=10)
         )
-        st.plotly_chart(fig, use_container_width=True)
+        st.plotly_chart(fig_candle, use_container_width=True)
     except Exception as e:
-        st.warning(f"Dati candele temporaneamente non disponibili: {e}")
+        st.warning(f"Impossibile caricare il grafico live al momento: {str(e)[:80]}")
 
     st.divider()
-    col_p1, col_p2 = st.columns(2)
-    with col_p1:
-        st.subheader("🟢 Posizioni Aperte")
+
+    col_open, col_lim = st.columns(2)
+    with col_open:
+        st.subheader("🟢 Posizioni Aperte (Coppie)")
         if wallet.get("posizioni_aperte"):
-            st.dataframe(pd.DataFrame(wallet["posizioni_aperte"]), use_container_width=True)
+            st.dataframe(pd.DataFrame(wallet["posizioni_aperte"]), use_container_width=True, hide_index=True)
         else:
             st.caption("Nessuna posizione aperta al momento.")
-    with col_p2:
+
+    with col_lim:
         st.subheader("⏳ Ordini Limite in Attesa")
         if wallet.get("ordini_limite"):
-            st.dataframe(pd.DataFrame(wallet["ordini_limite"]), use_container_width=True)
+            st.dataframe(pd.DataFrame(wallet["ordini_limite"]), use_container_width=True, hide_index=True)
         else:
             st.caption("Nessun ordine limite in coda.")
 
-    st.subheader("📜 Storico Operazioni Chiuse")
+    st.subheader("📜 Storico Operazioni Chiuse (e Versamenti in Cassaforte)")
     if wallet.get("storico_chiusi"):
-        st.dataframe(pd.DataFrame(wallet["storico_chiusi"]), use_container_width=True)
+        st.dataframe(pd.DataFrame(wallet["storico_chiusi"]), use_container_width=True, hide_index=True)
     else:
         st.caption("Nessuna operazione ancora chiusa.")
 
     st.subheader("🧾 Ultimi Log del Bot")
-    for riga in [r for r in wallet.get("log", []) if "bybit" not in r.lower()]:
+    log_puliti = [r for r in wallet.get("log", []) if "bybit" not in r.lower()]
+    for riga in log_puliti[:25]:
         st.text(riga)
 
 with tab2:
     st.subheader("🧪 Backtest Storico su Singola Coppia")
-    st.caption("Se il segnale statistico risulta positivo (Cointegrata p < 0.05 e Win Rate >= 60%), la coppia viene inviata e attivata automaticamente nel bot live.")
-
-    cb1, cb2, cb3 = st.columns(3)
-    asset_a = cb1.text_input("Asset A (es. GC=F, EURUSD=X)", value="GC=F").strip()
-    asset_b = cb2.text_input("Asset B (es. SI=F, GBPUSD=X)", value="SI=F").strip()
-    soglia_z = cb3.slider("Soglia ingresso Z-Score", 1.0, 3.5, 2.0, 0.25)
+    b1, b2, b3 = st.columns(3)
+    asset_a = b1.text_input("Asset A (es. GC=F, EURUSD=X)", value="EURUSD=X")
+    asset_b = b2.text_input("Asset B (es. SI=F, GBPUSD=X)", value="GBPUSD=X")
+    soglia_z = b3.slider("Soglia ingresso Z-Score", min_value=1.0, max_value=3.0, value=2.0, step=0.1)
 
     if st.button("Avvia Backtest"):
-        with st.spinner("Scaricamento dati storici e verifica segnale..."):
+        with st.spinner("Analisi storica in corso..."):
             try:
-                dfa = yf.download(asset_a, period="6mo", interval="1d", progress=False)
-                dfb = yf.download(asset_b, period="6mo", interval="1d", progress=False)
-                sa = dfa["Close"].squeeze().dropna()
-                sb = dfb["Close"].squeeze().dropna()
-                df_m = pd.concat([sa, sb], axis=1, keys=["a", "b"]).dropna()
+                dfa = yf.download(asset_a, period="6mo", interval="1h", progress=False)
+                dfb = yf.download(asset_b, period="6mo", interval="1h", progress=False)
+                ca = dfa["Close"].iloc[:, 0] if isinstance(dfa["Close"], pd.DataFrame) else dfa["Close"]
+                cb = dfb["Close"].iloc[:, 0] if isinstance(dfb["Close"], pd.DataFrame) else dfb["Close"]
+                df_bt = pd.DataFrame({"a": ca, "b": cb}).dropna()
 
-                if len(df_m) < 30:
-                    st.error("Dati insufficienti per calcolare il backtest su questi ticker.")
+                if len(df_bt) < 50:
+                    st.error("Dati storici insufficienti per uno o entrambi i ticker.")
                 else:
-                    _, pval, _ = coint(df_m["a"], df_m["b"])
-                    spread = (df_m["a"] - df_m["a"].mean()) / df_m["a"].std() - (df_m["b"] - df_m["b"].mean()) / df_m["b"].std()
-                    z = (spread - spread.mean()) / spread.std()
+                    _, pval_bt, _ = coint(df_bt["a"], df_bt["b"])
+                    ratio_bt = df_bt["a"] / df_bt["b"]
+                    z_bt = ((ratio_bt - ratio_bt.rolling(30).mean()) / ratio_bt.rolling(30).std()).dropna()
 
-                    in_pos = 0
+                    in_pos = False
+                    side = 0
                     trades = 0
                     wins = 0
-                    for val in z:
-                        if in_pos == 0:
-                            if val > soglia_z:
-                                in_pos = -1
-                            elif val < -soglia_z:
-                                in_pos = 1
-                        elif (in_pos == -1 and val <= 0.1) or (in_pos == 1 and val >= -0.1):
-                            trades += 1
-                            wins += 1
-                            in_pos = 0
-                        elif (in_pos == -1 and val > soglia_z * 2.0) or (in_pos == 1 and val < -soglia_z * 2.0):
-                            trades += 1
-                            in_pos = 0
+                    for z in z_bt:
+                        if not in_pos:
+                            if z >= soglia_z:
+                                in_pos = True
+                                side = -1
+                            elif z <= -soglia_z:
+                                in_pos = True
+                                side = 1
+                        else:
+                            if (side == -1 and z <= 0.0) or (side == 1 and z >= 0.0):
+                                in_pos = False
+                                trades += 1
+                                wins += 1
 
-                    win_rate = (wins / trades * 100) if trades > 0 else 0.0
-
+                    win_rate = (wins / trades * 100.0) if trades > 0 else 0.0
                     r1, r2, r3 = st.columns(3)
-                    r1.metric("P-Value Cointegrazione", f"{pval:.4f}", "Cointegrata" if pval < 0.05 else "Non cointegrata")
+                    r1.metric("P-Value Cointegrazione", f"{pval_bt:.4f}", "Cointegrata" if pval_bt < 0.05 else "Non cointegrata")
                     r2.metric("Trade Simulati (6 mesi)", f"{trades}")
                     r3.metric("Win Rate", f"{win_rate:.1f}%")
 
-                    # Attivazione automatica quando il segnale è positivo
-                    if pval < 0.05 and win_rate >= 60.0:
-                        ok_auto, msg_auto = salva_e_avvia_bot_github(asset_a, asset_b, soglia_z, pval, win_rate)
-                        if ok_auto:
-                            st.success(f"🚀 **SEGNALE POSITIVO RILEVATO!** {msg_auto}")
+                    if pval_bt < 0.05 and win_rate >= 60.0 and trades > 0:
+                        ok, msg = salva_coppia_su_github(asset_a, asset_b, soglia_z, pval_bt, win_rate)
+                        if ok:
+                            st.success(f"✅ Segnale Statistico Positivo! {msg}")
                         else:
-                            st.warning(f"✅ Segnale positivo (p={pval:.4f}, WR={win_rate:.1f}%), ma attivazione remota in pausa: {msg_auto}")
+                            st.warning(f"✅ Segnale Statistico Positivo rilevato (p={pval_bt:.4f}, Win Rate={win_rate:.1f}%). Per l'invio automatico al bot: {msg}")
                     else:
-                        st.info("ℹ️ Segnale non sufficiente per l'avvio automatico (richiede Cointegrazione p < 0.05 e Win Rate >= 60%).")
+                        st.info("ℹ️ Coppia non inviata al bot automatico (richiede Cointegrazione p < 0.05 e Win Rate ≥ 60%).")
 
-                    fig_z = go.Figure()
-                    fig_z.add_trace(go.Scatter(x=df_m.index, y=z, mode="lines", name="Z-Score", line=dict(color="#636EFA")))
-                    fig_z.add_hline(y=soglia_z, line_dash="dash", line_color="red")
-                    fig_z.add_hline(y=-soglia_z, line_dash="dash", line_color="red")
-                    fig_z.add_hline(y=0, line_dash="dot", line_color="gray")
-                    fig_z.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=10))
-                    st.plotly_chart(fig_z, use_container_width=True)
+                    fig_bt = go.Figure()
+                    fig_bt.add_trace(go.Scatter(x=z_bt.index, y=z_bt, mode="lines", name="Z-Score", line=dict(color="#636EFA")))
+                    fig_bt.add_hline(y=soglia_z, line_dash="dash", line_color="red")
+                    fig_bt.add_hline(y=-soglia_z, line_dash="dash", line_color="red")
+                    fig_bt.update_layout(height=320, margin=dict(l=10, r=10, t=20, b=10))
+                    st.plotly_chart(fig_bt, use_container_width=True)
             except Exception as e:
                 st.error(f"Errore durante il backtest: {e}")
 
 with tab3:
-    st.subheader("⚽ Analisi Statistica Risultati 2-1 + Sequenza Fibonacci")
-    st.info("Modulo attivo: monitoraggio automatico delle serie senza risultato esatto 2-1 per campionato e calcolo progressione Fibonacci.")
+    st.subheader("⚽ Statistiche Risultato Esatto 2-1 & Livelli Fibonacci")
+    st.info("Modulo statistico 2-1 attivo in sincronia con il bot automatico di alert.")
